@@ -1,0 +1,488 @@
+'use client'
+
+import { useState } from 'react'
+import Link from 'next/link'
+
+const API_URL = process.env.NEXT_PUBLIC_API_URL || ''
+
+const STEPS = ['Family Info', 'Campers', 'Options', 'Review']
+
+function TreeIcon() {
+  return (
+    <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+      <path d="M12 2L7 10h10L12 2z"/>
+      <path d="M12 8L5 18h14L12 8z"/>
+      <rect x="11" y="18" width="2" height="4"/>
+    </svg>
+  )
+}
+
+function CheckCircle() {
+  return (
+    <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
+      <path d="M22 11.08V12a10 10 0 1 1-5.93-9.14"/>
+      <polyline points="22 4 12 14.01 9 11.01"/>
+    </svg>
+  )
+}
+
+export default function Home() {
+  const [step, setStep] = useState(0)
+  const [submitted, setSubmitted] = useState(false)
+  const [submittedData, setSubmittedData] = useState(null)
+
+  // Family info
+  const [familyName, setFamilyName] = useState('')
+  const [churchName, setChurchName] = useState('')
+
+  // Campers
+  const [campers, setCampers] = useState([{ full_name: '', age: '', gender: '' }])
+
+  // Options
+  const [accommodation, setAccommodation] = useState('')
+  const [paymentMethod, setPaymentMethod] = useState('')
+  const [notes, setNotes] = useState('')
+
+  // Price
+  const [priceBreakdown, setPriceBreakdown] = useState(null)
+
+  const addCamper = () => {
+    setCampers([...campers, { full_name: '', age: '', gender: '' }])
+  }
+
+  const removeCamper = (index) => {
+    if (campers.length > 1) {
+      setCampers(campers.filter((_, i) => i !== index))
+    }
+  }
+
+  const updateCamper = (index, field, value) => {
+    const updated = [...campers]
+    updated[index] = { ...updated[index], [field]: value }
+    setCampers(updated)
+  }
+
+  const calculatePrice = async () => {
+    const validCampers = campers.filter(c => c.full_name && c.age !== '' && c.gender)
+      .map(c => ({ ...c, age: parseInt(c.age) }))
+
+    try {
+      const res = await fetch(`${API_URL}/api/calculate-price`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(validCampers),
+      })
+      const data = await res.json()
+      setPriceBreakdown(data)
+    } catch (err) {
+      console.error('Price calculation failed:', err)
+    }
+  }
+
+  const canProceed = () => {
+    switch (step) {
+      case 0:
+        return familyName.trim() && churchName.trim()
+      case 1:
+        return campers.every(c => c.full_name.trim() && c.age !== '' && parseInt(c.age) >= 0 && c.gender)
+      case 2:
+        return accommodation && paymentMethod
+      case 3:
+        return true
+      default:
+        return false
+    }
+  }
+
+  const goNext = async () => {
+    if (step === 2) {
+      await calculatePrice()
+    }
+    setStep(step + 1)
+  }
+
+  const goBack = () => setStep(step - 1)
+
+  const handleSubmit = async () => {
+    const payload = {
+      family_name: familyName,
+      church_name: churchName,
+      accommodation,
+      payment_method: paymentMethod,
+      campers: campers.map(c => ({ ...c, age: parseInt(c.age) })),
+      notes,
+    }
+
+    try {
+      const res = await fetch(`${API_URL}/api/registrations`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      })
+      const data = await res.json()
+      setSubmittedData(data)
+      setSubmitted(true)
+    } catch (err) {
+      alert('Registration failed. Please try again.')
+      console.error(err)
+    }
+  }
+
+  if (submitted) {
+    return (
+      <div className="min-h-screen flex items-center justify-center p-4">
+        <div className="camp-card p-10 max-w-lg w-full text-center animate-slide-up">
+          <div className="w-20 h-20 mx-auto mb-6 rounded-full flex items-center justify-center" style={{ background: 'linear-gradient(135deg, #2d5a3f, #1a3a2a)' }}>
+            <CheckCircle />
+          </div>
+          <h1 className="font-display text-3xl font-bold text-camp-forest mb-3">
+            Registration Complete!
+          </h1>
+          <p className="text-gray-600 mb-2">
+            Thank you, <strong>{familyName}</strong> family!
+          </p>
+          <p className="text-gray-500 text-sm mb-6">
+            Registration ID: <span className="font-mono font-bold text-camp-pine">#{submittedData?.id}</span>
+          </p>
+          <div className="bg-camp-cream rounded-xl p-5 mb-6 text-left">
+            <div className="summary-row">
+              <span className="text-gray-500">Total Amount</span>
+              <span className="text-2xl font-bold text-camp-forest">${submittedData?.total_amount?.toFixed(2)}</span>
+            </div>
+            <div className="summary-row">
+              <span className="text-gray-500">Payment Method</span>
+              <span className={`badge ${paymentMethod === 'check' ? 'badge-check' : 'badge-zelle'}`}>
+                {paymentMethod}
+              </span>
+            </div>
+            <div className="summary-row">
+              <span className="text-gray-500">Accommodation</span>
+              <span className={`badge ${accommodation === 'cabin' ? 'badge-cabin' : 'badge-hotel'}`}>
+                {accommodation}
+              </span>
+            </div>
+          </div>
+          <button
+            onClick={() => {
+              setSubmitted(false)
+              setStep(0)
+              setFamilyName('')
+              setChurchName('')
+              setCampers([{ full_name: '', age: '', gender: '' }])
+              setAccommodation('')
+              setPaymentMethod('')
+              setNotes('')
+              setPriceBreakdown(null)
+              setSubmittedData(null)
+            }}
+            className="camp-btn camp-btn-primary"
+          >
+            Register Another Family
+          </button>
+        </div>
+      </div>
+    )
+  }
+
+  return (
+    <div className="min-h-screen">
+      {/* Header */}
+      <header className="py-8 text-center">
+        <div className="flex items-center justify-center gap-3 mb-2">
+          <span className="text-camp-pine"><TreeIcon /></span>
+          <h1 className="font-display text-4xl font-bold text-camp-forest">Camp Registration</h1>
+          <span className="text-camp-pine"><TreeIcon /></span>
+        </div>
+        <p className="text-camp-bark/70 text-lg font-light">
+          Join us for an unforgettable experience in God&apos;s creation
+        </p>
+        <div className="mt-4">
+          <Link href="/admin" className="text-sm text-camp-sky hover:text-camp-pine transition-colors underline underline-offset-2">
+            Admin Dashboard →
+          </Link>
+        </div>
+      </header>
+
+      {/* Step Indicator */}
+      <div className="max-w-2xl mx-auto px-4 mb-8">
+        <div className="flex items-center justify-between">
+          {STEPS.map((label, i) => (
+            <div key={i} className="flex items-center">
+              <div className="flex flex-col items-center">
+                <div className={`step-dot ${i < step ? 'completed' : i === step ? 'active' : 'inactive'}`}>
+                  {i < step ? '✓' : i + 1}
+                </div>
+                <span className={`text-xs mt-2 font-medium ${i <= step ? 'text-camp-forest' : 'text-gray-400'}`}>
+                  {label}
+                </span>
+              </div>
+              {i < STEPS.length - 1 && (
+                <div className={`h-0.5 w-12 sm:w-20 mx-2 mt-[-16px] rounded ${i < step ? 'bg-camp-meadow' : 'bg-gray-200'}`} />
+              )}
+            </div>
+          ))}
+        </div>
+      </div>
+
+      {/* Form */}
+      <div className="max-w-2xl mx-auto px-4 pb-16">
+        <div className="camp-card p-8 animate-slide-up" key={step}>
+
+          {/* Step 0: Family Info */}
+          {step === 0 && (
+            <div>
+              <h2 className="font-display text-2xl font-bold text-camp-forest mb-1">Family Information</h2>
+              <p className="text-gray-500 text-sm mb-6">Tell us about your family and church</p>
+
+              <div className="space-y-5">
+                <div>
+                  <label className="camp-label">Family / Last Name</label>
+                  <input
+                    type="text"
+                    className="camp-input"
+                    placeholder="e.g., Johnson"
+                    value={familyName}
+                    onChange={(e) => setFamilyName(e.target.value)}
+                  />
+                </div>
+                <div>
+                  <label className="camp-label">Church Name</label>
+                  <input
+                    type="text"
+                    className="camp-input"
+                    placeholder="e.g., Grace Community Church"
+                    value={churchName}
+                    onChange={(e) => setChurchName(e.target.value)}
+                  />
+                </div>
+              </div>
+            </div>
+          )}
+
+          {/* Step 1: Campers */}
+          {step === 1 && (
+            <div>
+              <h2 className="font-display text-2xl font-bold text-camp-forest mb-1">Camper Details</h2>
+              <p className="text-gray-500 text-sm mb-2">Add each person attending camp</p>
+              <div className="bg-camp-cream/60 rounded-lg p-3 mb-6 text-sm text-camp-bark">
+                <strong>Pricing:</strong> Adults (18+) — $90 &nbsp;|&nbsp; Children (5–17) — $45 &nbsp;|&nbsp; Under 5 — Free &nbsp;|&nbsp; 4th child — Free
+              </div>
+
+              <div className="space-y-4">
+                {campers.map((camper, idx) => (
+                  <div key={idx} className="bg-camp-cream/40 rounded-xl p-5 border border-camp-sage/20 animate-fade-in">
+                    <div className="flex items-center justify-between mb-4">
+                      <span className="text-sm font-bold text-camp-pine">Camper {idx + 1}</span>
+                      {campers.length > 1 && (
+                        <button
+                          onClick={() => removeCamper(idx)}
+                          className="text-red-400 hover:text-red-600 text-sm font-medium transition-colors"
+                        >
+                          Remove
+                        </button>
+                      )}
+                    </div>
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+                      <div className="sm:col-span-1">
+                        <label className="camp-label">Full Name</label>
+                        <input
+                          type="text"
+                          className="camp-input"
+                          placeholder="Full name"
+                          value={camper.full_name}
+                          onChange={(e) => updateCamper(idx, 'full_name', e.target.value)}
+                        />
+                      </div>
+                      <div>
+                        <label className="camp-label">Age</label>
+                        <input
+                          type="number"
+                          className="camp-input"
+                          placeholder="Age"
+                          min="0"
+                          max="120"
+                          value={camper.age}
+                          onChange={(e) => updateCamper(idx, 'age', e.target.value)}
+                        />
+                      </div>
+                      <div>
+                        <label className="camp-label">Gender</label>
+                        <select
+                          className="camp-input"
+                          value={camper.gender}
+                          onChange={(e) => updateCamper(idx, 'gender', e.target.value)}
+                        >
+                          <option value="">Select...</option>
+                          <option value="male">Male</option>
+                          <option value="female">Female</option>
+                        </select>
+                      </div>
+                    </div>
+                  </div>
+                ))}
+              </div>
+
+              <button onClick={addCamper} className="camp-btn camp-btn-secondary mt-4 w-full justify-center">
+                <span className="text-xl">+</span> Add Another Camper
+              </button>
+            </div>
+          )}
+
+          {/* Step 2: Options */}
+          {step === 2 && (
+            <div>
+              <h2 className="font-display text-2xl font-bold text-camp-forest mb-1">Accommodation & Payment</h2>
+              <p className="text-gray-500 text-sm mb-6">Choose your stay and payment method</p>
+
+              <div className="mb-8">
+                <label className="camp-label mb-3">Accommodation</label>
+                <div className="grid grid-cols-2 gap-4">
+                  <div
+                    className={`selection-card ${accommodation === 'cabin' ? 'selected' : ''}`}
+                    onClick={() => setAccommodation('cabin')}
+                  >
+                    <div className="text-3xl mb-2">🏕️</div>
+                    <div className="font-bold text-camp-forest">Cabin</div>
+                    <div className="text-xs text-gray-500 mt-1">Rustic camp cabin experience</div>
+                  </div>
+                  <div
+                    className={`selection-card ${accommodation === 'hotel' ? 'selected' : ''}`}
+                    onClick={() => setAccommodation('hotel')}
+                  >
+                    <div className="text-3xl mb-2">🏨</div>
+                    <div className="font-bold text-camp-forest">Hotel Room</div>
+                    <div className="text-xs text-gray-500 mt-1">Comfortable hotel accommodation</div>
+                  </div>
+                </div>
+              </div>
+
+              <div className="mb-6">
+                <label className="camp-label mb-3">Payment Method</label>
+                <div className="grid grid-cols-2 gap-4">
+                  <div
+                    className={`selection-card ${paymentMethod === 'check' ? 'selected' : ''}`}
+                    onClick={() => setPaymentMethod('check')}
+                  >
+                    <div className="text-3xl mb-2">🏦</div>
+                    <div className="font-bold text-camp-forest">Check</div>
+                    <div className="text-xs text-gray-500 mt-1">Pay by personal check</div>
+                  </div>
+                  <div
+                    className={`selection-card ${paymentMethod === 'zelle' ? 'selected' : ''}`}
+                    onClick={() => setPaymentMethod('zelle')}
+                  >
+                    <div className="text-3xl mb-2">💸</div>
+                    <div className="font-bold text-camp-forest">Zelle</div>
+                    <div className="text-xs text-gray-500 mt-1">Instant bank transfer</div>
+                  </div>
+                </div>
+              </div>
+
+              <div>
+                <label className="camp-label">Notes (optional)</label>
+                <textarea
+                  className="camp-input"
+                  rows="3"
+                  placeholder="Any special requests, dietary needs, or comments..."
+                  value={notes}
+                  onChange={(e) => setNotes(e.target.value)}
+                />
+              </div>
+            </div>
+          )}
+
+          {/* Step 3: Review / Summary */}
+          {step === 3 && (
+            <div>
+              <h2 className="font-display text-2xl font-bold text-camp-forest mb-1">Review & Submit</h2>
+              <p className="text-gray-500 text-sm mb-6">Please review your registration before submitting</p>
+
+              {/* Family Info Summary */}
+              <div className="mb-6">
+                <h3 className="text-sm font-bold text-camp-bark uppercase tracking-wider mb-3">Family Information</h3>
+                <div className="bg-camp-cream/60 rounded-xl p-4">
+                  <div className="summary-row">
+                    <span className="text-gray-500">Family Name</span>
+                    <span className="font-semibold">{familyName}</span>
+                  </div>
+                  <div className="summary-row">
+                    <span className="text-gray-500">Church</span>
+                    <span className="font-semibold">{churchName}</span>
+                  </div>
+                  <div className="summary-row">
+                    <span className="text-gray-500">Accommodation</span>
+                    <span className={`badge ${accommodation === 'cabin' ? 'badge-cabin' : 'badge-hotel'}`}>
+                      {accommodation === 'cabin' ? '🏕️ Cabin' : '🏨 Hotel Room'}
+                    </span>
+                  </div>
+                  <div className="summary-row">
+                    <span className="text-gray-500">Payment</span>
+                    <span className={`badge ${paymentMethod === 'check' ? 'badge-check' : 'badge-zelle'}`}>
+                      {paymentMethod === 'check' ? '🏦 Check' : '💸 Zelle'}
+                    </span>
+                  </div>
+                  {notes && (
+                    <div className="summary-row">
+                      <span className="text-gray-500">Notes</span>
+                      <span className="text-sm text-right max-w-[60%]">{notes}</span>
+                    </div>
+                  )}
+                </div>
+              </div>
+
+              {/* Campers & Price Breakdown */}
+              <div className="mb-6">
+                <h3 className="text-sm font-bold text-camp-bark uppercase tracking-wider mb-3">Campers & Pricing</h3>
+                <div className="bg-camp-cream/60 rounded-xl p-4">
+                  {priceBreakdown?.breakdown?.map((item, i) => (
+                    <div key={i} className="summary-row">
+                      <div>
+                        <span className="font-medium">{item.name}</span>
+                        <span className="text-xs text-gray-400 ml-2">({item.category})</span>
+                      </div>
+                      <span className={`font-bold ${item.price === 0 ? 'text-camp-meadow' : 'text-camp-forest'}`}>
+                        {item.price === 0 ? 'FREE' : `$${item.price.toFixed(2)}`}
+                      </span>
+                    </div>
+                  ))}
+
+                  <div className="pine-divider">⛺</div>
+
+                  <div className="flex justify-between items-center">
+                    <span className="text-lg font-bold text-camp-forest">Total Amount</span>
+                    <span className="text-3xl font-display font-bold text-camp-sunset">
+                      ${priceBreakdown?.total?.toFixed(2)}
+                    </span>
+                  </div>
+                </div>
+              </div>
+            </div>
+          )}
+
+          {/* Navigation */}
+          <div className="flex justify-between mt-8 pt-6 border-t border-gray-100">
+            {step > 0 ? (
+              <button onClick={goBack} className="camp-btn camp-btn-secondary">
+                ← Back
+              </button>
+            ) : <div />}
+
+            {step < 3 ? (
+              <button
+                onClick={goNext}
+                disabled={!canProceed()}
+                className={`camp-btn camp-btn-primary ${!canProceed() ? 'opacity-40 cursor-not-allowed' : ''}`}
+              >
+                Continue →
+              </button>
+            ) : (
+              <button onClick={handleSubmit} className="camp-btn camp-btn-sunset text-lg px-10">
+                ✓ Submit Registration
+              </button>
+            )}
+          </div>
+        </div>
+      </div>
+    </div>
+  )
+}

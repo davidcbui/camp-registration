@@ -1,0 +1,349 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@import url('https://fonts.googleapis.com/css2?family=Playfair+Display:ital,wght@0,400;0,600;0,700;0,800;1,400&family=Source+Sans+3:wght@300;400;500;600;700&display=swap');
+
+:root {
+  --camp-forest: #1a3a2a;
+  --camp-pine: #2d5a3f;
+  --camp-meadow: #4a7c5c;
+  --camp-sage: #7fa88e;
+  --camp-cream: #f5f0e8;
+  --camp-bark: #5c3d2e;
+  --camp-sunset: #d4763c;
+  --camp-gold: #c9a84c;
+  --camp-sky: #5b8fa8;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+body {
+  font-family: 'Source Sans 3', sans-serif;
+  background-color: var(--camp-cream);
+  color: #2a2a2a;
+  margin: 0;
+}
+
+/* Background pattern */
+.camp-bg {
+  background-color: var(--camp-cream);
+  background-image:
+    radial-gradient(circle at 20% 50%, rgba(45, 90, 63, 0.04) 0%, transparent 50%),
+    radial-gradient(circle at 80% 20%, rgba(212, 118, 60, 0.04) 0%, transparent 50%),
+    radial-gradient(circle at 50% 80%, rgba(91, 143, 168, 0.04) 0%, transparent 50%);
+}
+
+/* Pine tree decorative divider */
+.pine-divider {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin: 24px 0;
+  color: var(--camp-sage);
+  font-size: 14px;
+  letter-spacing: 2px;
+}
+
+.pine-divider::before,
+.pine-divider::after {
+  content: '';
+  flex: 1;
+  height: 1px;
+  background: linear-gradient(to right, transparent, var(--camp-sage), transparent);
+}
+
+/* Card styling */
+.camp-card {
+  background: white;
+  border-radius: 16px;
+  box-shadow:
+    0 1px 3px rgba(26, 58, 42, 0.06),
+    0 6px 24px rgba(26, 58, 42, 0.04);
+  border: 1px solid rgba(26, 58, 42, 0.06);
+  transition: box-shadow 0.3s ease;
+}
+
+.camp-card:hover {
+  box-shadow:
+    0 2px 6px rgba(26, 58, 42, 0.08),
+    0 12px 36px rgba(26, 58, 42, 0.06);
+}
+
+/* Form inputs */
+.camp-input {
+  width: 100%;
+  padding: 12px 16px;
+  border: 2px solid #e0ddd5;
+  border-radius: 10px;
+  font-family: 'Source Sans 3', sans-serif;
+  font-size: 15px;
+  color: #2a2a2a;
+  background: #fafaf7;
+  transition: all 0.2s ease;
+}
+
+.camp-input:focus {
+  outline: none;
+  border-color: var(--camp-pine);
+  background: white;
+  box-shadow: 0 0 0 3px rgba(45, 90, 63, 0.1);
+}
+
+.camp-input::placeholder {
+  color: #b0ad9f;
+}
+
+.camp-label {
+  display: block;
+  font-size: 13px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 1px;
+  color: var(--camp-forest);
+  margin-bottom: 6px;
+}
+
+/* Buttons */
+.camp-btn {
+  padding: 12px 28px;
+  border-radius: 10px;
+  font-family: 'Source Sans 3', sans-serif;
+  font-weight: 600;
+  font-size: 15px;
+  cursor: pointer;
+  transition: all 0.2s ease;
+  border: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.camp-btn-primary {
+  background: linear-gradient(135deg, var(--camp-pine), var(--camp-forest));
+  color: white;
+}
+
+.camp-btn-primary:hover {
+  transform: translateY(-1px);
+  box-shadow: 0 4px 16px rgba(26, 58, 42, 0.3);
+}
+
+.camp-btn-secondary {
+  background: white;
+  color: var(--camp-forest);
+  border: 2px solid var(--camp-sage);
+}
+
+.camp-btn-secondary:hover {
+  background: var(--camp-cream);
+  border-color: var(--camp-pine);
+}
+
+.camp-btn-danger {
+  background: #e8443a;
+  color: white;
+}
+
+.camp-btn-danger:hover {
+  background: #d33a30;
+  transform: translateY(-1px);
+}
+
+.camp-btn-sunset {
+  background: linear-gradient(135deg, var(--camp-sunset), #c06030);
+  color: white;
+}
+
+.camp-btn-sunset:hover {
+  transform: translateY(-1px);
+  box-shadow: 0 4px 16px rgba(212, 118, 60, 0.3);
+}
+
+/* Radio / Selection cards */
+.selection-card {
+  border: 2px solid #e0ddd5;
+  border-radius: 12px;
+  padding: 16px 20px;
+  cursor: pointer;
+  transition: all 0.2s ease;
+  background: #fafaf7;
+}
+
+.selection-card:hover {
+  border-color: var(--camp-sage);
+  background: white;
+}
+
+.selection-card.selected {
+  border-color: var(--camp-pine);
+  background: rgba(45, 90, 63, 0.04);
+  box-shadow: 0 0 0 3px rgba(45, 90, 63, 0.1);
+}
+
+/* Step indicator */
+.step-dot {
+  width: 36px;
+  height: 36px;
+  border-radius: 50%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-weight: 700;
+  font-size: 14px;
+  transition: all 0.3s ease;
+}
+
+.step-dot.active {
+  background: linear-gradient(135deg, var(--camp-pine), var(--camp-forest));
+  color: white;
+  box-shadow: 0 2px 8px rgba(26, 58, 42, 0.3);
+}
+
+.step-dot.completed {
+  background: var(--camp-meadow);
+  color: white;
+}
+
+.step-dot.inactive {
+  background: #e0ddd5;
+  color: #999;
+}
+
+/* Summary section */
+.summary-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: 10px 0;
+  border-bottom: 1px dashed #e0ddd5;
+}
+
+.summary-row:last-child {
+  border-bottom: none;
+}
+
+/* Animations */
+@keyframes slideUp {
+  from { opacity: 0; transform: translateY(20px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+
+@keyframes fadeIn {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+.animate-slide-up {
+  animation: slideUp 0.4s ease-out;
+}
+
+.animate-fade-in {
+  animation: fadeIn 0.3s ease-out;
+}
+
+/* Table styles for admin */
+.camp-table {
+  width: 100%;
+  border-collapse: separate;
+  border-spacing: 0;
+}
+
+.camp-table th {
+  background: var(--camp-forest);
+  color: white;
+  padding: 12px 16px;
+  text-align: left;
+  font-size: 12px;
+  text-transform: uppercase;
+  letter-spacing: 1px;
+  font-weight: 600;
+}
+
+.camp-table th:first-child {
+  border-radius: 10px 0 0 0;
+}
+
+.camp-table th:last-child {
+  border-radius: 0 10px 0 0;
+}
+
+.camp-table td {
+  padding: 12px 16px;
+  border-bottom: 1px solid #eee;
+  font-size: 14px;
+}
+
+.camp-table tr:hover td {
+  background: rgba(45, 90, 63, 0.02);
+}
+
+/* Badge */
+.badge {
+  display: inline-block;
+  padding: 3px 10px;
+  border-radius: 20px;
+  font-size: 12px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.5px;
+}
+
+.badge-cabin {
+  background: rgba(45, 90, 63, 0.1);
+  color: var(--camp-pine);
+}
+
+.badge-hotel {
+  background: rgba(91, 143, 168, 0.1);
+  color: var(--camp-sky);
+}
+
+.badge-check {
+  background: rgba(201, 168, 76, 0.15);
+  color: #8a7230;
+}
+
+.badge-zelle {
+  background: rgba(107, 56, 184, 0.1);
+  color: #6b38b8;
+}
+
+/* Modal overlay */
+.modal-overlay {
+  position: fixed;
+  inset: 0;
+  background: rgba(0, 0, 0, 0.5);
+  backdrop-filter: blur(4px);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  z-index: 100;
+  animation: fadeIn 0.2s ease;
+}
+
+.modal-content {
+  background: white;
+  border-radius: 20px;
+  max-width: 700px;
+  width: 95%;
+  max-height: 90vh;
+  overflow-y: auto;
+  animation: slideUp 0.3s ease;
+}
+
+/* Scrollbar */
+::-webkit-scrollbar {
+  width: 6px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  background: var(--camp-sage);
+  border-radius: 3px;
+}
