@@ -1,0 +1,47 @@
+version: '3.8'
+
+services:
+  backend:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    container_name: camp-backend
+    # Bind to localhost only — not publicly accessible, nginx proxies to it
+    ports:
+      - "127.0.0.1:8002:8002"
+    volumes:
+      - camp-data:/app/data
+    restart: unless-stopped
+    networks:
+      - camp-net
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8002/api/health')"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+
+  frontend:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile
+      args:
+        # Empty = relative URLs → nginx handles routing to backend
+        - NEXT_PUBLIC_API_URL=
+    container_name: camp-frontend
+    # Bind to localhost only — not publicly accessible, nginx proxies to it
+    ports:
+      - "127.0.0.1:3002:3002"
+    environment:
+      - NEXT_PUBLIC_API_URL=
+    depends_on:
+      - backend
+    restart: unless-stopped
+    networks:
+      - camp-net
+
+volumes:
+  camp-data:
+
+networks:
+  camp-net:
+    driver: bridge
