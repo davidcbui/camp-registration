@@ -3,7 +3,7 @@
 import { useState, useEffect, useCallback, useMemo } from 'react'
 import Link from 'next/link'
 
-const API_URL = ''//process.env.NEXT_PUBLIC_API_URL || 'http://localhost:8002'
+const API_URL = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:8002'
 
 const CHURCHES = ['HTLC Houston', 'HT Alief', 'HT Austin', 'HT Grand Prairie',"HT An Dien", "Others"]
 const POSITIONS = [

@@ -2,49 +2,45 @@ services:
   backend:
     build: ./backend
     container_name: camp-backend
-    volumes:
-      - camp-data:/app/data
-    environment:
-      - SMTP_HOST=smtp.gmail.com
-      - SMTP_PORT=587
-      - SMTP_USER=davidchanhbui@gmail.com
-      - SMTP_PASS=ubsfhmchildwpcwv
-      - SMTP_FROM_NAME=Camp Registration
-      - ADMIN_EMAIL=admin@loichua.church
+    # ... environment ...
     networks:
       - internal
+      - easypanel
     restart: unless-stopped
-    ports:
-      -  "8002:8002"
+    labels:
+      - "traefik.enable=true"
+      - "traefik.docker.network=easypanel"  # <--- CRITICAL ADDITION
+      - "traefik.http.routers.camp-be.rule=Host(`api-camp.dbwebtek.com`)"
+      - "traefik.http.routers.camp-be.entrypoints=https"
+      - "traefik.http.routers.camp-be.tls=true"
+      - "traefik.http.routers.camp-be.tls.certresolver=letsencrypt"
+      - "traefik.http.services.camp-be.loadbalancer.server.port=8002"
 
   frontend:
     build: ./frontend
     container_name: camp-frontend
     depends_on:
       - backend
-    ports:
-      - "3002:3002"
-    environment:
-      - NEXT_PUBLIC_API_URL=
+    # ... environment ...
     networks:
       - internal
-      - traefik-public
+      - easypanel
+    restart: unless-stopped
     labels:
       - "traefik.enable=true"
+      - "traefik.docker.network=easypanel"  # <--- CRITICAL ADDITION
       - "traefik.http.routers.camp.rule=Host(`camp.dbwebtek.com`)"
       - "traefik.http.routers.camp.entrypoints=https"
+      - "traefik.http.routers.camp.tls=true"
       - "traefik.http.routers.camp.tls.certresolver=letsencrypt"
       - "traefik.http.services.camp.loadbalancer.server.port=3002"
-      - "traefik.http.routers.camp-http.rule=Host(`camp.dbwebtek.com`)"
-      - "traefik.http.routers.camp-http.entrypoints=http"
-      - "traefik.http.routers.camp-http.middlewares=camp-redirect"
+      # Redirect
+      - "traefik.http.routers.camp-redir.rule=Host(`camp.dbwebtek.com`)"
+      - "traefik.http.routers.camp-redir.entrypoints=http"
+      - "traefik.http.routers.camp-redir.middlewares=camp-redirect"
       - "traefik.http.middlewares.camp-redirect.redirectscheme.scheme=https"
-    restart: unless-stopped
-
-volumes:
-  camp-data:
 
 networks:
   internal:
-  traefik-public:
+  easypanel:
     external: true
