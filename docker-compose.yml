@@ -1,36 +1,50 @@
-version: '3.8'
-
 services:
   backend:
-    build:
-      context: ./backend
-      dockerfile: Dockerfile
+    build: ./backend
     container_name: camp-backend
-    ports:
-      - "8002:8002"
     volumes:
       - camp-data:/app/data
+    environment:
+      - SMTP_HOST=smtp.gmail.com
+      - SMTP_PORT=587
+      - SMTP_USER=davidchanhbui@gmail.com
+      - SMTP_PASS=ubsfhmchildwpcwv
+      - SMTP_FROM_NAME=Camp Registration
+      - ADMIN_EMAIL=admin@loichua.church
+    networks:
+      - internal
     restart: unless-stopped
-    healthcheck:
-      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8002/api/health')"]
-      interval: 30s
-      timeout: 10s
-      retries: 3
+    ports:
+      -  "8002:8002"
 
   frontend:
-    build:
-      context: ./frontend
-      dockerfile: Dockerfile
-      args:
-        - NEXT_PUBLIC_API_URL=http://localhost:8002
+    build: ./frontend
     container_name: camp-frontend
+    depends_on:
+      - backend
     ports:
       - "3002:3002"
     environment:
-      - NEXT_PUBLIC_API_URL=http://localhost:8002
-    depends_on:
-      - backend
+      - NEXT_PUBLIC_API_URL=
+    networks:
+      - internal
+      - traefik-public
+    labels:
+      - "traefik.enable=true"
+      - "traefik.http.routers.camp.rule=Host(`camp.dbwebtek.com`)"
+      - "traefik.http.routers.camp.entrypoints=https"
+      - "traefik.http.routers.camp.tls.certresolver=letsencrypt"
+      - "traefik.http.services.camp.loadbalancer.server.port=3002"
+      - "traefik.http.routers.camp-http.rule=Host(`camp.dbwebtek.com`)"
+      - "traefik.http.routers.camp-http.entrypoints=http"
+      - "traefik.http.routers.camp-http.middlewares=camp-redirect"
+      - "traefik.http.middlewares.camp-redirect.redirectscheme.scheme=https"
     restart: unless-stopped
 
 volumes:
   camp-data:
+
+networks:
+  internal:
+  traefik-public:
+    external: true

@@ -3,9 +3,18 @@
 import { useState, useEffect, useCallback, useMemo } from 'react'
 import Link from 'next/link'
 
-const API_URL = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:8002'
+const API_URL = ''//process.env.NEXT_PUBLIC_API_URL || 'http://localhost:8002'
 
-const CHURCHES = ['HTLC Houston', 'HT Alief', 'HT Austin', 'HT Grand Prairie']
+const CHURCHES = ['HTLC Houston', 'HT Alief', 'HT Austin', 'HT Grand Prairie',"HT An Dien", "Others"]
+const POSITIONS = [
+  { value: 'senior_pastor', label: 'Senior Pastor' },
+  { value: 'asst_pastor', label: 'Asst. Pastor' },
+  { value: 'member', label: 'Member' },
+  { value: 'friend', label: 'Friend' },
+]
+
+// Only these admins can toggle paid/unpaid (case-insensitive, matched against login name)
+const PAYMENT_ADMINS = ['admin', 'david']
 
 // ─── Login Screen ─────────────────────────────────────────
 
@@ -132,6 +141,8 @@ export default function AdminPage() {
   // CSV export state
   const [exportChurch, setExportChurch] = useState('')
 
+  const canManagePayment = adminUser && PAYMENT_ADMINS.includes(adminUser.toLowerCase())
+
   const fetchRegistrations = useCallback(async () => {
     try {
       const res = await fetch(`${API_URL}/api/registrations`)
@@ -155,6 +166,7 @@ export default function AdminPage() {
     return registrations.filter(reg =>
       reg.family_name.toLowerCase().includes(q) ||
       reg.church_name.toLowerCase().includes(q) ||
+      (reg.position || '').toLowerCase().includes(q) ||
       reg.accommodation.toLowerCase().includes(q) ||
       reg.payment_method.toLowerCase().includes(q) ||
       String(reg.id).includes(q) ||
@@ -220,6 +232,7 @@ export default function AdminPage() {
         body: JSON.stringify({
           family_name: editingReg.family_name,
           church_name: editingReg.church_name,
+          position: editingReg.position,
           accommodation: editingReg.accommodation,
           payment_method: editingReg.payment_method,
           campers: editingReg.campers,
@@ -272,6 +285,10 @@ export default function AdminPage() {
             <h1 className="font-display text-3xl font-bold text-camp-forest">Admin Dashboard</h1>
             <p className="text-gray-500 text-sm mt-1">
               Logged in as <span className="font-semibold text-camp-pine capitalize">{adminUser}</span>
+              {canManagePayment
+                ? <span className="ml-2 text-xs text-camp-meadow">(Payment Admin)</span>
+                : <span className="ml-2 text-xs text-gray-400">(View Only - Payments)</span>
+              }
             </p>
           </div>
           <div className="flex items-center gap-3">
@@ -382,6 +399,7 @@ export default function AdminPage() {
                     <th>ID</th>
                     <th>Family</th>
                     <th>Church</th>
+                    <th>Position</th>
                     <th>Campers</th>
                     <th>Stay</th>
                     <th>Payment</th>
@@ -397,6 +415,15 @@ export default function AdminPage() {
                       <td className="font-mono text-camp-pine font-bold">#{reg.id}</td>
                       <td className="font-semibold">{reg.family_name}</td>
                       <td className="text-gray-600">{reg.church_name}</td>
+                      <td>
+                        <span className={`text-xs font-semibold px-2 py-0.5 rounded-full ${
+                          reg.position === 'senior_pastor' || reg.position === 'asst_pastor'
+                            ? 'bg-camp-meadow/15 text-camp-forest'
+                            : 'bg-gray-100 text-gray-600'
+                        }`}>
+                          {POSITIONS.find(p => p.value === reg.position)?.label || (reg.position || 'Member').replace('_', ' ').replace(/\b\w/g, l => l.toUpperCase())}
+                        </span>
+                      </td>
                       <td>
                         <div className="text-sm">
                           {reg.campers?.map((c, i) => (
@@ -415,11 +442,12 @@ export default function AdminPage() {
                       </td>
                       <td className="font-bold text-camp-forest">${reg.total_amount?.toFixed(2)}</td>
                       <td style={{ textAlign: 'center' }}>
-                        <label className="inline-flex items-center gap-2 cursor-pointer select-none" title={reg.paid ? 'Paid in full — click to unmark' : 'Click to mark as paid'}>
+                        <label className={`inline-flex items-center gap-2 select-none ${canManagePayment ? 'cursor-pointer' : 'cursor-not-allowed opacity-60'}`} title={!canManagePayment ? 'You do not have permission to change payment status' : reg.paid ? 'Paid in full - click to unmark' : 'Click to mark as paid'}>
                           <input
                             type="checkbox"
                             checked={reg.paid || false}
-                            onChange={() => handleTogglePaid(reg.id)}
+                            onChange={() => canManagePayment && handleTogglePaid(reg.id)}
+                            disabled={!canManagePayment}
                             className="sr-only peer"
                           />
                           <div className={`w-10 h-6 rounded-full relative transition-colors duration-200 ${reg.paid ? 'bg-camp-meadow' : 'bg-gray-300'}`}>
@@ -485,7 +513,13 @@ export default function AdminPage() {
                   </select>
                 </div>
               </div>
-              <div className="grid grid-cols-2 gap-4">
+              <div className="grid grid-cols-3 gap-4">
+                <div>
+                  <label className="camp-label">Position</label>
+                  <select className="camp-input" value={editingReg.position || 'member'} onChange={(e) => setEditingReg({ ...editingReg, position: e.target.value })}>
+                    {POSITIONS.map(p => <option key={p.value} value={p.value}>{p.label}</option>)}
+                  </select>
+                </div>
                 <div>
                   <label className="camp-label">Accommodation</label>
                   <select className="camp-input" value={editingReg.accommodation} onChange={(e) => setEditingReg({ ...editingReg, accommodation: e.target.value })}>
@@ -504,10 +538,10 @@ export default function AdminPage() {
 
               {/* Payment Status */}
               <div
-                className={`rounded-xl p-4 border-2 cursor-pointer transition-all ${editingReg.paid ? 'border-camp-meadow bg-camp-meadow/5' : 'border-gray-200 bg-gray-50 hover:border-gray-300'}`}
-                onClick={() => setEditingReg({ ...editingReg, paid: !editingReg.paid })}
+                className={`rounded-xl p-4 border-2 transition-all ${canManagePayment ? 'cursor-pointer' : 'cursor-not-allowed'} ${editingReg.paid ? 'border-camp-meadow bg-camp-meadow/5' : 'border-gray-200 bg-gray-50 hover:border-gray-300'}`}
+                onClick={() => canManagePayment && setEditingReg({ ...editingReg, paid: !editingReg.paid })}
               >
-                <label className="flex items-center gap-3 cursor-pointer">
+                <label className={`flex items-center gap-3 ${canManagePayment ? 'cursor-pointer' : 'cursor-not-allowed'}`}>
                   <div className={`w-6 h-6 rounded-md border-2 flex items-center justify-center transition-all ${editingReg.paid ? 'bg-camp-meadow border-camp-meadow' : 'border-gray-300 bg-white'}`}>
                     {editingReg.paid && (
                       <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="white" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round">
@@ -517,10 +551,11 @@ export default function AdminPage() {
                   </div>
                   <div>
                     <div className={`font-semibold text-sm ${editingReg.paid ? 'text-camp-meadow' : 'text-gray-500'}`}>
-                      {editingReg.paid ? '✓ Payment Received — Paid in Full' : 'Payment Not Yet Received'}
+                      {editingReg.paid ? 'Payment Received - Paid in Full' : 'Payment Not Yet Received'}
                     </div>
                     <div className="text-xs text-gray-400 mt-0.5">
                       Total: ${editingReg.total_amount?.toFixed(2)} via {editingReg.payment_method}
+                      {!canManagePayment && <span className="ml-2 text-red-400">(Only authorized admins can change payment status)</span>}
                     </div>
                   </div>
                 </label>

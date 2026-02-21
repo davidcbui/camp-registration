@@ -4,9 +4,16 @@ import { useState } from 'react'
 import Link from 'next/link'
 import CampHeader from '../components/CampHeader'
 
-const API_URL = process.env.NEXT_PUBLIC_API_URL || ''
+const API_URL =   ''//process.env.NEXT_PUBLIC_API_URL ||  'http://localhost:8002'
 
 const STEPS = ['Family Info', 'Campers', 'Options', 'Review']
+
+const POSITIONS = [
+  { value: 'senior_pastor', label: 'Senior Pastor' },
+  { value: 'asst_pastor', label: 'Asst. Pastor' },
+  { value: 'member', label: 'Member' },
+  { value: 'friend', label: 'Friend' },
+]
 
 function CheckCircle() {
   return (
@@ -25,6 +32,7 @@ export default function Home() {
   // Family info
   const [familyName, setFamilyName] = useState('')
   const [churchName, setChurchName] = useState('')
+  const [position, setPosition] = useState('')
 
   // Campers
   const [campers, setCampers] = useState([{ full_name: '', age: '', gender: '', phone: '', email: '' }])
@@ -61,7 +69,11 @@ export default function Home() {
       const res = await fetch(`${API_URL}/api/calculate-price`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(validCampers),
+        body: JSON.stringify({
+          campers: validCampers,
+          accommodation,
+          position,
+        }),
       })
       const data = await res.json()
       setPriceBreakdown(data)
@@ -70,10 +82,12 @@ export default function Home() {
     }
   }
 
+  const isPastor = position === 'senior_pastor' || position === 'asst_pastor'
+
   const canProceed = () => {
     switch (step) {
       case 0:
-        return familyName.trim() && churchName.trim()
+        return familyName.trim() && churchName.trim() && position
       case 1: {
         const emailRegex = /^[a-zA-Z0-9._%+\-]+@[a-zA-Z0-9.\-]+\.[a-zA-Z]{2,}$/
         const phones = campers.map(c => c.phone).filter(Boolean)
@@ -109,6 +123,7 @@ export default function Home() {
     const payload = {
       family_name: familyName,
       church_name: churchName,
+      position,
       accommodation,
       payment_method: paymentMethod,
       campers: campers.map(c => ({ ...c, age: parseInt(c.age) })),
@@ -172,6 +187,7 @@ export default function Home() {
               setStep(0)
               setFamilyName('')
               setChurchName('')
+              setPosition('')
               setCampers([{ full_name: '', age: '', gender: '', phone: '', email: '' }])
               setAccommodation('')
               setPaymentMethod('')
@@ -196,7 +212,7 @@ export default function Home() {
         <CampHeader />
         <div className="text-right mb-2 mt-3">
           <Link href="/admin" className="text-sm text-camp-sky hover:text-camp-pine transition-colors underline underline-offset-2">
-            Admin Dashboard →
+            Admin Dashboard &rarr;
           </Link>
         </div>
       </header>
@@ -208,7 +224,7 @@ export default function Home() {
             <div key={i} className="flex items-center">
               <div className="flex flex-col items-center">
                 <div className={`step-dot ${i < step ? 'completed' : i === step ? 'active' : 'inactive'}`}>
-                  {i < step ? '✓' : i + 1}
+                  {i < step ? '\u2713' : i + 1}
                 </div>
                 <span className={`text-xs mt-2 font-medium ${i <= step ? 'text-camp-forest' : 'text-gray-400'}`}>
                   {label}
@@ -257,6 +273,24 @@ export default function Home() {
                     <option value="HT Grand Prairie">HT Grand Prairie</option>
                   </select>
                 </div>
+                <div>
+                  <label className="camp-label">Primary Camper Position</label>
+                  <select
+                    className="camp-input"
+                    value={position}
+                    onChange={(e) => setPosition(e.target.value)}
+                  >
+                    <option value="">Select position...</option>
+                    {POSITIONS.map(p => (
+                      <option key={p.value} value={p.value}>{p.label}</option>
+                    ))}
+                  </select>
+                  {isPastor && (
+                    <p className="text-camp-meadow text-xs mt-2 font-medium">
+                      * Pastor discount: 50% off for all campers
+                    </p>
+                  )}
+                </div>
               </div>
             </div>
           )}
@@ -265,16 +299,31 @@ export default function Home() {
           {step === 1 && (
             <div>
               <h2 className="font-display text-2xl font-bold text-camp-forest mb-1">Camper Details</h2>
-              <p className="text-gray-500 text-sm mb-2">Add each person attending camp</p>
-              <div className="bg-camp-cream/60 rounded-lg p-3 mb-6 text-sm text-camp-bark">
-                <strong>Pricing:</strong> Adults (18+) — $90 &nbsp;|&nbsp; Children (5–17) — $45 &nbsp;|&nbsp; Under 5 — Free &nbsp;|&nbsp; 4th child — Free
+              <p className="text-gray-500 text-sm mb-2">First camper is the primary registrant. Others are dependents.</p>
+              <div className="bg-camp-cream/60 rounded-lg p-3 mb-2 text-sm text-camp-bark">
+                <strong>Pricing ({accommodation === 'hotel' ? 'Hotel' : 'Cabin'}):</strong>&nbsp;
+                Age 4-10: ${accommodation === 'hotel' ? '125' : '95'} &nbsp;|&nbsp;
+                Age 11+: ${accommodation === 'hotel' ? '205' : '155'} &nbsp;|&nbsp;
+                Under 4: Free &nbsp;|&nbsp;
+                3rd child (4-10): Free
               </div>
+              {isPastor && (
+                <div className="bg-camp-meadow/10 border border-camp-meadow/30 rounded-lg p-3 mb-4 text-sm text-camp-forest">
+                  <strong>Pastor Benefit:</strong> 50% discount applied to all campers including pastor
+                </div>
+              )}
 
               <div className="space-y-4">
                 {campers.map((camper, idx) => (
                   <div key={idx} className="bg-camp-cream/40 rounded-xl p-5 border border-camp-sage/20 animate-fade-in">
                     <div className="flex items-center justify-between mb-4">
-                      <span className="text-sm font-bold text-camp-pine">Camper {idx + 1}</span>
+                      <span className="text-sm font-bold text-camp-pine">
+                        {idx === 0 ? (
+                          <>Camper 1 <span className="text-camp-sunset font-normal">(Primary - {POSITIONS.find(p => p.value === position)?.label})</span></>
+                        ) : (
+                          <>Camper {idx + 1} <span className="text-gray-400 font-normal">(Dependent)</span></>
+                        )}
+                      </span>
                       {campers.length > 1 && (
                         <button
                           onClick={() => removeCamper(idx)}
@@ -371,17 +420,21 @@ export default function Home() {
                     className={`selection-card ${accommodation === 'cabin' ? 'selected' : ''}`}
                     onClick={() => setAccommodation('cabin')}
                   >
-                    <div className="text-3xl mb-2">🏕️</div>
+                    <div className="text-3xl mb-2">&#127957;</div>
                     <div className="font-bold text-camp-forest">Cabin</div>
-                    <div className="text-xs text-gray-500 mt-1">Rustic camp cabin experience</div>
+                    <div className="text-xs text-gray-500 mt-1">
+                      Age 4-10: $95 | Age 11+: $155
+                    </div>
                   </div>
                   <div
                     className={`selection-card ${accommodation === 'hotel' ? 'selected' : ''}`}
                     onClick={() => setAccommodation('hotel')}
                   >
-                    <div className="text-3xl mb-2">🏨</div>
+                    <div className="text-3xl mb-2">&#127976;</div>
                     <div className="font-bold text-camp-forest">Hotel Room</div>
-                    <div className="text-xs text-gray-500 mt-1">Comfortable hotel accommodation</div>
+                    <div className="text-xs text-gray-500 mt-1">
+                      Age 4-10: $125 | Age 11+: $205
+                    </div>
                   </div>
                 </div>
               </div>
@@ -393,7 +446,7 @@ export default function Home() {
                     className={`selection-card ${paymentMethod === 'check' ? 'selected' : ''}`}
                     onClick={() => setPaymentMethod('check')}
                   >
-                    <div className="text-3xl mb-2">🏦</div>
+                    <div className="text-3xl mb-2">&#127974;</div>
                     <div className="font-bold text-camp-forest">Check</div>
                     <div className="text-xs text-gray-500 mt-1">Pay by personal check</div>
                   </div>
@@ -401,7 +454,7 @@ export default function Home() {
                     className={`selection-card ${paymentMethod === 'zelle' ? 'selected' : ''}`}
                     onClick={() => setPaymentMethod('zelle')}
                   >
-                    <div className="text-3xl mb-2">💸</div>
+                    <div className="text-3xl mb-2">&#128184;</div>
                     <div className="font-bold text-camp-forest">Zelle</div>
                     <div className="text-xs text-gray-500 mt-1">Instant bank transfer</div>
                   </div>
@@ -440,15 +493,22 @@ export default function Home() {
                     <span className="font-semibold">{churchName}</span>
                   </div>
                   <div className="summary-row">
+                    <span className="text-gray-500">Position</span>
+                    <span className="font-semibold">
+                      {POSITIONS.find(p => p.value === position)?.label}
+                      {isPastor && <span className="text-camp-meadow text-xs ml-2">(50% off all campers)</span>}
+                    </span>
+                  </div>
+                  <div className="summary-row">
                     <span className="text-gray-500">Accommodation</span>
                     <span className={`badge ${accommodation === 'cabin' ? 'badge-cabin' : 'badge-hotel'}`}>
-                      {accommodation === 'cabin' ? '🏕️ Cabin' : '🏨 Hotel Room'}
+                      {accommodation === 'cabin' ? 'Cabin' : 'Hotel Room'}
                     </span>
                   </div>
                   <div className="summary-row">
                     <span className="text-gray-500">Payment</span>
                     <span className={`badge ${paymentMethod === 'check' ? 'badge-check' : 'badge-zelle'}`}>
-                      {paymentMethod === 'check' ? '🏦 Check' : '💸 Zelle'}
+                      {paymentMethod === 'check' ? 'Check' : 'Zelle'}
                     </span>
                   </div>
                   {notes && (
@@ -471,7 +531,7 @@ export default function Home() {
                         <span className="text-xs text-gray-400 ml-2">({item.category})</span>
                         {campers[i] && (
                           <div className="text-xs text-gray-400 mt-0.5">
-                            📞 {campers[i].phone} &nbsp;|&nbsp; ✉️ {campers[i].email}
+                            Tel: {campers[i].phone} &nbsp;|&nbsp; Email: {campers[i].email}
                           </div>
                         )}
                       </div>
@@ -481,7 +541,7 @@ export default function Home() {
                     </div>
                   ))}
 
-                  <div className="pine-divider">⛺</div>
+                  <div className="pine-divider">&#9978;</div>
 
                   <div className="flex justify-between items-center">
                     <span className="text-lg font-bold text-camp-forest">Total Amount</span>
@@ -498,7 +558,7 @@ export default function Home() {
           <div className="flex justify-between mt-8 pt-6 border-t border-gray-100">
             {step > 0 ? (
               <button onClick={goBack} className="camp-btn camp-btn-secondary">
-                ← Back
+                &larr; Back
               </button>
             ) : <div />}
 
@@ -508,11 +568,11 @@ export default function Home() {
                 disabled={!canProceed()}
                 className={`camp-btn camp-btn-primary ${!canProceed() ? 'opacity-40 cursor-not-allowed' : ''}`}
               >
-                Continue →
+                Continue &rarr;
               </button>
             ) : (
               <button onClick={handleSubmit} className="camp-btn camp-btn-sunset text-lg px-10">
-                ✓ Submit Registration
+                &#10003; Submit Registration
               </button>
             )}
           </div>

@@ -1,8 +1,13 @@
 /** @type {import('next').NextConfig} */
 const nextConfig = {
   output: 'standalone',
-  env: {
-    NEXT_PUBLIC_API_URL: process.env.NEXT_PUBLIC_API_URL || 'http://localhost:8002',
+  async rewrites() {
+    return [
+      {
+        source: '/api/:path*',
+        destination: 'http://camp-backend:8002/api/:path*',
+      },
+    ]
   },
 }
 

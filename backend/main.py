@@ -11,8 +11,37 @@ from fastapi.responses import StreamingResponse
 import csv
 import io
 import re
+import smtplib
+import threading
 
 app = FastAPI(title="Camp Registration API", version="1.0.0")
+
+# --- SMTP Configuration ---
+# Strip ALL whitespace (including hidden \xa0) from credentials
+def _clean_env(val):
+    """Remove ALL whitespace and non-ASCII from env var."""
+    result = ""
+    for ch in str(val):
+        if ord(ch) > 32 and ord(ch) < 127:
+            result += ch
+    return result
+
+def _clean_env_keep_spaces(val):
+    """Replace non-ASCII with space, keep normal spaces."""
+    result = ""
+    for ch in str(val):
+        if ord(ch) < 128 and ord(ch) >= 32:
+            result += ch
+        elif ord(ch) > 127:
+            result += " "
+    return result.strip()
+
+SMTP_HOST = _clean_env(os.getenv("SMTP_HOST", "smtp.gmail.com"))
+SMTP_PORT = int(os.getenv("SMTP_PORT", "587"))
+SMTP_USER = _clean_env(os.getenv("SMTP_USER", ""))
+SMTP_PASS = _clean_env(os.getenv("SMTP_PASS", ""))
+SMTP_FROM_NAME = _clean_env_keep_spaces(os.getenv("SMTP_FROM_NAME", "Camp Registration"))
+ADMIN_EMAIL = _clean_env(os.getenv("ADMIN_EMAIL", ""))
 
 # Allowed admin usernames (case-insensitive)
 ALLOWED_ADMINS = os.getenv("ALLOWED_ADMINS", "Admin,Pastor,David").split(",")
@@ -47,6 +76,7 @@ def init_db():
             id INTEGER PRIMARY KEY AUTOINCREMENT,
             family_name TEXT NOT NULL,
             church_name TEXT NOT NULL,
+            position TEXT NOT NULL DEFAULT 'member',
             accommodation TEXT NOT NULL CHECK(accommodation IN ('cabin', 'hotel')),
             payment_method TEXT NOT NULL CHECK(payment_method IN ('check', 'zelle')),
             campers TEXT NOT NULL,
@@ -59,11 +89,17 @@ def init_db():
     """)
     conn.commit()
 
-    # Migration: add paid column if missing (for existing databases)
+    # Migration: add columns if missing (for existing databases)
     try:
         conn.execute("SELECT paid FROM registrations LIMIT 1")
     except Exception:
         conn.execute("ALTER TABLE registrations ADD COLUMN paid INTEGER NOT NULL DEFAULT 0")
+        conn.commit()
+
+    try:
+        conn.execute("SELECT position FROM registrations LIMIT 1")
+    except Exception:
+        conn.execute("ALTER TABLE registrations ADD COLUMN position TEXT NOT NULL DEFAULT 'member'")
         conn.commit()
 
     conn.close()
@@ -72,7 +108,113 @@ def init_db():
 init_db()
 
 
+# --- Email Functions ---
+
+def _force_ascii(text):
+    """Replace any non-ASCII character with space."""
+    result = ""
+    for ch in str(text):
+        if ord(ch) < 128:
+            result += ch
+        else:
+            result += " "
+    return result
+
+
+def _send_email(to_email, subject, body_text):
+    """Send plain-text email via SMTP in background."""
+    if not SMTP_USER or not SMTP_PASS:
+        print("[EMAIL] SMTP not configured - skipping")
+        return
+
+    def _send():
+        try:
+            safe_to = _clean_env(to_email)
+            safe_subj = _force_ascii(subject)
+            safe_body = _force_ascii(body_text)
+
+            # Build raw email manually - no Python email library needed
+            raw = "From: " + SMTP_USER + "\r\n"
+            raw += "To: " + safe_to + "\r\n"
+            raw += "Subject: " + safe_subj + "\r\n"
+            raw += "Content-Type: text/plain; charset=us-ascii\r\n"
+            raw += "MIME-Version: 1.0\r\n"
+            raw += "\r\n"
+            raw += safe_body
+
+            # Encode to bytes - should be pure ASCII at this point
+            raw_bytes = raw.encode("ascii", "replace")
+
+            print("[EMAIL] Connecting to " + SMTP_HOST + ":" + str(SMTP_PORT))
+            print("[EMAIL] Login user: " + SMTP_USER)
+            print("[EMAIL] Password length: " + str(len(SMTP_PASS)))
+
+            with smtplib.SMTP(SMTP_HOST, SMTP_PORT) as server:
+                server.starttls()
+                server.login(SMTP_USER, SMTP_PASS)
+                server.sendmail(SMTP_USER, [safe_to], raw_bytes)
+            print("[EMAIL] Sent to " + safe_to)
+        except Exception as e:
+            print("[EMAIL] Error: " + str(e))
+            # Debug: show exact bytes of password to find the culprit
+            print("[EMAIL] Debug SMTP_USER bytes: " + repr(SMTP_USER.encode("utf-8")))
+            print("[EMAIL] Debug SMTP_PASS bytes: " + repr(SMTP_PASS.encode("utf-8")))
+
+    threading.Thread(target=_send, daemon=True).start()
+
+
+def send_registration_emails(reg_data):
+    """Send simple confirmation to campers and admin."""
+    family = _force_ascii(reg_data.get("family_name", ""))
+    church = _force_ascii(reg_data.get("church_name", ""))
+    pos = _force_ascii(reg_data.get("position", "member")).replace("_", " ").title()
+    accommodation = _force_ascii(reg_data.get("accommodation", "")).title()
+    payment = _force_ascii(reg_data.get("payment_method", "")).title()
+    total = reg_data.get("total_amount", 0)
+    reg_id = reg_data.get("id", 0)
+    campers = reg_data.get("campers", [])
+
+    camper_lines = ""
+    for i, c in enumerate(campers, 1):
+        name = _force_ascii(c.get("full_name", ""))
+        age = str(c.get("age", ""))
+        gender = _force_ascii(c.get("gender", "")).title()
+        camper_lines += "  " + str(i) + ". " + name + " (Age: " + age + ", " + gender + ")\n"
+
+    body = (
+        "Camp Registration Confirmation\n"
+        "========================================\n\n"
+        "Registration ID: #" + str(reg_id) + "\n"
+        "Family: " + family + "\n"
+        "Church: " + church + "\n"
+        "Position: " + pos + "\n"
+        "Accommodation: " + accommodation + "\n"
+        "Payment Method: " + payment + "\n\n"
+        "Campers:\n" + camper_lines + "\n"
+        "Total Amount Due: $" + "{:.2f}".format(total) + "\n\n"
+        "========================================\n"
+        "Thank you for registering! Please arrange\n"
+        "your payment of $" + "{:.2f}".format(total) + " via " + payment + ".\n\n"
+        "This is an automated confirmation.\n"
+    )
+
+    subject = "Camp Registration #" + str(reg_id) + " - " + family + " Family"
+
+    sent_emails = set()
+    for c in campers:
+        email = str(c.get("email", "")).strip()
+        if email and email not in sent_emails:
+            _send_email(email, subject, body)
+            sent_emails.add(email)
+
+    if ADMIN_EMAIL and ADMIN_EMAIL not in sent_emails:
+        admin_subject = "[New Registration] " + family + " - " + church + " #" + str(reg_id)
+        _send_email(ADMIN_EMAIL, admin_subject, body)
+
+
 # --- Models ---
+
+POSITIONS = ["senior_pastor", "asst_pastor", "member", "friend"]
 
 class Camper(BaseModel):
     full_name: str
@@ -85,6 +227,7 @@ class Camper(BaseModel):
 class RegistrationCreate(BaseModel):
     family_name: str
     church_name: str
+    position: str
     accommodation: str
     payment_method: str
     campers: List[Camper]
@@ -94,6 +237,7 @@ class RegistrationCreate(BaseModel):
 class RegistrationUpdate(BaseModel):
     family_name: Optional[str] = None
     church_name: Optional[str] = None
+    position: Optional[str] = None
     accommodation: Optional[str] = None
     payment_method: Optional[str] = None
     campers: Optional[List[Camper]] = None
@@ -101,32 +245,96 @@ class RegistrationUpdate(BaseModel):
     paid: Optional[bool] = None
 
 
+class PriceRequest(BaseModel):
+    campers: List[Camper]
+    accommodation: str
+    position: str
+
+
 # --- Pricing Logic ---
 
-def calculate_total(campers: List[Camper]) -> float:
+def calculate_total(campers, accommodation, position):
     """
     Pricing rules:
-    - Adult (18+): $90
-    - Child (5-17): $45
-    - Under 5: Free
-    - 4th child in a family is free
+    - Under 4: Free
+    - Age 4-10: Cabin $95, Hotel $125
+    - Age 11+: Cabin $155, Hotel $205
+    - 3rd child (age 4-10) per family is free
+    - Senior Pastor / Asst. Pastor: 50% off ALL campers (including pastor)
     """
     total = 0.0
-    child_count = 0  # children aged 5-17
+    child_count = 0
+    is_pastor = position in ("senior_pastor", "asst_pastor")
 
-    for camper in campers:
-        age = camper.age
-        if age >= 18:
-            total += 90.0
-        elif age >= 5:
+    for i, camper in enumerate(campers):
+        age = camper.age if hasattr(camper, "age") else camper.get("age", 0)
+
+        if age < 4:
+            price = 0.0
+        elif age <= 10:
             child_count += 1
-            if child_count == 4:
-                # 4th child is free
-                continue
-            total += 45.0
-        # Under 5 is free
+            if child_count == 3:
+                price = 0.0
+            else:
+                price = 95.0 if accommodation == "cabin" else 125.0
+        else:
+            price = 155.0 if accommodation == "cabin" else 205.0
+
+        # Pastor discount: 50% off ALL campers
+        if is_pastor and price > 0:
+            price = price * 0.5
+
+        total += price
 
     return total
+
+
+def calculate_breakdown(campers, accommodation, position):
+    """Return detailed breakdown with categories."""
+    breakdown = []
+    child_count = 0
+    is_pastor = position in ("senior_pastor", "asst_pastor")
+    total = 0.0
+
+    for i, camper in enumerate(campers):
+        age = camper.age if hasattr(camper, "age") else camper.get("age", 0)
+        name = camper.full_name if hasattr(camper, "full_name") else camper.get("full_name", "")
+
+        if age < 4:
+            price = 0.0
+            category = "Under 4 (FREE)"
+        elif age <= 10:
+            child_count += 1
+            if child_count == 3:
+                price = 0.0
+                category = "Child 4-10 (3rd Child FREE)"
+            else:
+                base = 95.0 if accommodation == "cabin" else 125.0
+                if is_pastor:
+                    price = base * 0.5
+                    category = "Child 4-10 (50% Pastor Disc.)"
+                else:
+                    price = base
+                    category = "Child 4-10"
+        else:
+            base = 155.0 if accommodation == "cabin" else 205.0
+            if is_pastor:
+                price = base * 0.5
+                if i == 0:
+                    category = position.replace("_", " ").title() + " (50% Disc.)"
+                else:
+                    category = "Age 11+ (50% Pastor Disc.)"
+            else:
+                price = base
+                if i == 0:
+                    category = "Primary - " + position.replace("_", " ").title()
+                else:
+                    category = "Age 11+"
+
+        total += price
+        breakdown.append({"name": name, "category": category, "price": price})
+
+    return {"total": total, "breakdown": breakdown}
 
 
 # --- Routes ---
@@ -173,20 +381,25 @@ def create_registration(reg: RegistrationCreate, conn=Depends(get_db)):
         if phone in existing_phones:
             raise HTTPException(status_code=400, detail=f"Phone number {phone} is already registered")
 
-    total = calculate_total(reg.campers)
+    total = calculate_total(reg.campers, reg.accommodation, reg.position)
     campers_json = json.dumps([c.dict() for c in reg.campers])
 
     cursor = conn.execute(
-        """INSERT INTO registrations (family_name, church_name, accommodation, payment_method, campers, total_amount, notes)
-           VALUES (?, ?, ?, ?, ?, ?, ?)""",
-        (reg.family_name, reg.church_name, reg.accommodation, reg.payment_method,
+        """INSERT INTO registrations (family_name, church_name, position, accommodation, payment_method, campers, total_amount, notes)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?)""",
+        (reg.family_name, reg.church_name, reg.position, reg.accommodation, reg.payment_method,
          campers_json, total, reg.notes or "")
     )
     conn.commit()
     reg_id = cursor.lastrowid
 
     row = conn.execute("SELECT * FROM registrations WHERE id = ?", (reg_id,)).fetchone()
-    return _row_to_dict(row)
+    result = _row_to_dict(row)
+
+    # Send confirmation emails (async in background)
+    send_registration_emails(result)
+
+    return result
 
 
 @app.get("/api/registrations")
@@ -222,6 +435,8 @@ def update_registration(reg_id: int, reg: RegistrationUpdate, conn=Depends(get_d
         updates["notes"] = reg.notes
     if reg.paid is not None:
         updates["paid"] = 1 if reg.paid else 0
+    if reg.position is not None:
+        updates["position"] = reg.position
     if reg.campers is not None:
         # Validate emails
         email_regex = r'^[a-zA-Z0-9._%+\-]+@[a-zA-Z0-9.\-]+\.[a-zA-Z]{2,}$'
@@ -246,7 +461,10 @@ def update_registration(reg_id: int, reg: RegistrationUpdate, conn=Depends(get_d
                 raise HTTPException(status_code=400, detail=f"Phone number {phone} is already registered")
 
         updates["campers"] = json.dumps([c.dict() for c in reg.campers])
-        updates["total_amount"] = calculate_total(reg.campers)
+        # Recalculate with current or updated accommodation/position
+        accom = reg.accommodation if reg.accommodation else existing["accommodation"]
+        pos = reg.position if reg.position else existing["position"]
+        updates["total_amount"] = calculate_total(reg.campers, accom, pos)
 
     if updates:
         updates["updated_at"] = datetime.utcnow().isoformat()
@@ -270,25 +488,8 @@ def delete_registration(reg_id: int, conn=Depends(get_db)):
 
 
 @app.post("/api/calculate-price")
-def calculate_price(campers: List[Camper]):
-    total = calculate_total(campers)
-    breakdown = []
-    child_count = 0
-
-    for camper in campers:
-        age = camper.age
-        if age >= 18:
-            breakdown.append({"name": camper.full_name, "category": "Adult", "price": 90.0})
-        elif age >= 5:
-            child_count += 1
-            if child_count == 4:
-                breakdown.append({"name": camper.full_name, "category": "Child (4th - FREE)", "price": 0.0})
-            else:
-                breakdown.append({"name": camper.full_name, "category": "Child", "price": 45.0})
-        else:
-            breakdown.append({"name": camper.full_name, "category": "Under 5 (FREE)", "price": 0.0})
-
-    return {"total": total, "breakdown": breakdown}
+def calculate_price(req: PriceRequest):
+    return calculate_breakdown(req.campers, req.accommodation, req.position)
 
 
 @app.patch("/api/registrations/{reg_id}/toggle-paid")
@@ -317,46 +518,37 @@ def export_csv(church_name: str = "", conn=Depends(get_db)):
     output = io.StringIO()
     writer = csv.writer(output)
     writer.writerow([
-        "Registration ID", "Family Name", "Church Name", "Camper Name",
+        "Registration ID", "Family Name", "Church Name", "Position", "Camper Name",
         "Age", "Gender", "Phone", "Email", "Accommodation", "Payment Method",
         "Paid", "Camper Price", "Registration Total", "Notes", "Registered Date"
     ])
 
     for row in rows:
         reg = _row_to_dict(row)
-        # Calculate individual camper prices
-        child_count = 0
-        for camper in reg["campers"]:
-            age = camper["age"]
-            if age >= 18:
-                price = 90.0
-                category = "Adult"
-            elif age >= 5:
-                child_count += 1
-                if child_count == 4:
-                    price = 0.0
-                    category = "Child (4th - FREE)"
-                else:
-                    price = 45.0
-                    category = "Child"
-            else:
-                price = 0.0
-                category = "Under 5 (FREE)"
+        bd = calculate_breakdown(reg["campers"], reg["accommodation"], reg.get("position", "member"))
+
+        for item in bd["breakdown"]:
+            camper = None
+            for c in reg["campers"]:
+                if c.get("full_name") == item["name"]:
+                    camper = c
+                    break
 
             writer.writerow([
                 reg["id"],
                 reg["family_name"],
                 reg["church_name"],
-                camper["full_name"],
-                camper["age"],
-                camper["gender"],
-                camper.get("phone", ""),
-                camper.get("email", ""),
+                reg.get("position", "member").replace("_", " ").title(),
+                item["name"],
+                camper.get("age", "") if camper else "",
+                camper.get("gender", "") if camper else "",
+                camper.get("phone", "") if camper else "",
+                camper.get("email", "") if camper else "",
                 reg["accommodation"],
                 reg["payment_method"],
                 "Yes" if reg.get("paid") else "No",
-                f"${price:.2f} ({category})",
-                f"${reg['total_amount']:.2f}",
+                "${:.2f} ({})".format(item["price"], item["category"]),
+                "${:.2f}".format(reg["total_amount"]),
                 reg.get("notes", ""),
                 reg["created_at"],
             ])
