@@ -5,7 +5,7 @@ import Link from 'next/link'
 
 const API_URL = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:8002'
 
-const CHURCHES = ['HTLC Houston', 'HT Alief', 'HT Austin', 'HT Grand Prairie',"HT An Dien", "Others"]
+const CHURCHES = ['HTLC Houston', 'HT Alief', 'HT Austin', 'HT Grand Prairie','HT An Dien' ,'HT Cuu An' , 'HT Thi Thien', 'Other']
 const POSITIONS = [
   { value: 'senior_pastor', label: 'Senior Pastor' },
   { value: 'asst_pastor', label: 'Asst. Pastor' },
@@ -14,25 +14,26 @@ const POSITIONS = [
 ]
 
 // Only these admins can toggle paid/unpaid (case-insensitive, matched against login name)
-const PAYMENT_ADMINS = ['admin', 'david']
+const PAYMENT_ADMINS = ['admin', 'david' ,'phucphuc']
 
 // ─── Login Screen ─────────────────────────────────────────
 
 function LoginScreen({ onLogin }) {
   const [username, setUsername] = useState('')
+  const [password, setPassword] = useState('')
   const [error, setError] = useState('')
   const [loading, setLoading] = useState(false)
 
   const handleLogin = async (e) => {
     e.preventDefault()
-    if (!username.trim()) return
+    if (!username.trim() || !password) return
     setLoading(true)
     setError('')
     try {
       const res = await fetch(`${API_URL}/api/admin/login`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ username: username.trim() }),
+        body: JSON.stringify({ username: username.trim(), password }),
       })
       if (res.ok) {
         const data = await res.json()
@@ -59,17 +60,21 @@ function LoginScreen({ onLogin }) {
             </svg>
           </div>
           <h1 className="font-display text-2xl font-bold text-camp-forest">Admin Access</h1>
-          <p className="text-gray-500 text-sm mt-1">Enter your authorized name to continue</p>
+          <p className="text-gray-500 text-sm mt-1">Enter your credentials to continue</p>
         </div>
         <form onSubmit={handleLogin}>
           <div className="mb-4">
             <label className="camp-label">Your Name</label>
             <input type="text" className="camp-input text-center text-lg" placeholder="Enter your name" value={username} onChange={(e) => { setUsername(e.target.value); setError('') }} autoFocus />
           </div>
+          <div className="mb-4">
+            <label className="camp-label">Password</label>
+            <input type="password" className="camp-input text-center text-lg" placeholder="Enter password" value={password} onChange={(e) => { setPassword(e.target.value); setError('') }} />
+          </div>
           {error && (
             <div className="mb-4 p-3 rounded-lg bg-red-50 border border-red-200 text-red-600 text-sm text-center animate-fade-in">{error}</div>
           )}
-          <button type="submit" disabled={!username.trim() || loading} className={`camp-btn camp-btn-primary w-full justify-center text-base ${(!username.trim() || loading) ? 'opacity-40 cursor-not-allowed' : ''}`}>
+          <button type="submit" disabled={!username.trim() || !password || loading} className={`camp-btn camp-btn-primary w-full justify-center text-base ${(!username.trim() || !password || loading) ? 'opacity-40 cursor-not-allowed' : ''}`}>
             {loading ? 'Verifying...' : 'Sign In'}
           </button>
         </form>
@@ -435,7 +440,7 @@ export default function AdminPage() {
                         </div>
                       </td>
                       <td>
-                        <span className={`badge ${reg.accommodation === 'cabin' ? 'badge-cabin' : 'badge-hotel'}`}>{reg.accommodation}</span>
+                        <span className={`badge ${reg.accommodation === 'cabin' ? 'badge-cabin' : reg.accommodation === 'day' ? 'badge-cabin' : 'badge-hotel'}`}>{reg.accommodation === 'day' ? 'Day' : reg.accommodation}</span>
                       </td>
                       <td>
                         <span className={`badge ${reg.payment_method === 'check' ? 'badge-check' : 'badge-zelle'}`}>{reg.payment_method}</span>
@@ -525,6 +530,7 @@ export default function AdminPage() {
                   <select className="camp-input" value={editingReg.accommodation} onChange={(e) => setEditingReg({ ...editingReg, accommodation: e.target.value })}>
                     <option value="cabin">Cabin</option>
                     <option value="hotel">Hotel Room</option>
+                    <option value="day">Day Attendee</option>
                   </select>
                 </div>
                 <div>

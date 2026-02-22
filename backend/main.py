@@ -3,7 +3,8 @@ from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field
 from typing import Optional, List
 from datetime import datetime
-import sqlite3
+import psycopg2
+import psycopg2.extras
 import os
 import json
 
@@ -46,6 +47,14 @@ ADMIN_EMAIL = _clean_env(os.getenv("ADMIN_EMAIL", ""))
 # Allowed admin usernames (case-insensitive)
 ALLOWED_ADMINS = os.getenv("ALLOWED_ADMINS", "Admin,Pastor,David").split(",")
 ALLOWED_ADMINS = [name.strip().lower() for name in ALLOWED_ADMINS]
+ADMIN_PASSWORD = os.getenv("ADMIN_PASSWORD", "camp2026")
+#ZELLE_EMAIL /PHONE
+ZELLE_EMAIL='camp@tinlanhaustin.church'
+ZELLE_PHONE='512-294-1159'
+# Accommodation limits (0 = unlimited)
+HOTEL_ROOM_LIMIT = int(os.getenv("HOTEL_ROOM_LIMIT", "20"))
+CABIN_LIMIT = int(os.getenv("CABIN_LIMIT", "0"))
+DAY_LIMIT = int(os.getenv("DAY_LIMIT", "0"))
 
 app.add_middleware(
     CORSMiddleware,
@@ -55,13 +64,12 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
-DB_PATH = os.getenv("DB_PATH", "/app/data/camp.db")
+DATABASE_URL = os.getenv("DATABASE_URL", "postgresql://campuser:camppass@db:5432/campdb")
 
 
 def get_db():
-    os.makedirs(os.path.dirname(DB_PATH), exist_ok=True)
-    conn = sqlite3.connect(DB_PATH)
-    conn.row_factory = sqlite3.Row
+    conn = psycopg2.connect(DATABASE_URL)
+    conn.autocommit = False
     try:
         yield conn
     finally:
@@ -69,40 +77,58 @@ def get_db():
 
 
 def init_db():
-    os.makedirs(os.path.dirname(DB_PATH), exist_ok=True)
-    conn = sqlite3.connect(DB_PATH)
-    conn.execute("""
-        CREATE TABLE IF NOT EXISTS registrations (
-            id INTEGER PRIMARY KEY AUTOINCREMENT,
-            family_name TEXT NOT NULL,
-            church_name TEXT NOT NULL,
-            position TEXT NOT NULL DEFAULT 'member',
-            accommodation TEXT NOT NULL CHECK(accommodation IN ('cabin', 'hotel')),
-            payment_method TEXT NOT NULL CHECK(payment_method IN ('check', 'zelle')),
-            campers TEXT NOT NULL,
-            total_amount REAL NOT NULL DEFAULT 0,
-            paid INTEGER NOT NULL DEFAULT 0,
-            notes TEXT DEFAULT '',
-            created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-            updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
-        )
-    """)
-    conn.commit()
+    """Initialize PostgreSQL database with retry for container startup."""
+    import time
+    for attempt in range(10):
+        try:
+            conn = psycopg2.connect(DATABASE_URL)
+            cur = conn.cursor()
+            cur.execute("""
+                CREATE TABLE IF NOT EXISTS registrations (
+                    id SERIAL PRIMARY KEY,
+                    family_name TEXT NOT NULL,
+                    church_name TEXT NOT NULL,
+                    position TEXT NOT NULL DEFAULT 'member',
+                    accommodation TEXT NOT NULL CHECK(accommodation IN ('cabin', 'hotel', 'day')),
+                    payment_method TEXT NOT NULL CHECK(payment_method IN ('check', 'zelle')),
+                    campers TEXT NOT NULL,
+                    total_amount DOUBLE PRECISION NOT NULL DEFAULT 0,
+                    paid INTEGER NOT NULL DEFAULT 0,
+                    notes TEXT DEFAULT '',
+                    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                    updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+                )
+            """)
+            conn.commit()
 
-    # Migration: add columns if missing (for existing databases)
-    try:
-        conn.execute("SELECT paid FROM registrations LIMIT 1")
-    except Exception:
-        conn.execute("ALTER TABLE registrations ADD COLUMN paid INTEGER NOT NULL DEFAULT 0")
-        conn.commit()
+            # Migration: add columns if missing
+            for col, defn in [("paid", "INTEGER NOT NULL DEFAULT 0"), ("position", "TEXT NOT NULL DEFAULT 'member'")]:
+                try:
+                    cur.execute(f"SELECT {col} FROM registrations LIMIT 1")
+                except Exception:
+                    conn.rollback()
+                    cur.execute(f"ALTER TABLE registrations ADD COLUMN {col} {defn}")
+                    conn.commit()
 
-    try:
-        conn.execute("SELECT position FROM registrations LIMIT 1")
-    except Exception:
-        conn.execute("ALTER TABLE registrations ADD COLUMN position TEXT NOT NULL DEFAULT 'member'")
-        conn.commit()
+            # Migration: update accommodation constraint to include 'day'
+            try:
+                cur.execute("""
+                    ALTER TABLE registrations DROP CONSTRAINT IF EXISTS registrations_accommodation_check;
+                    ALTER TABLE registrations ADD CONSTRAINT registrations_accommodation_check
+                        CHECK (accommodation IN ('cabin', 'hotel', 'day'));
+                """)
+                conn.commit()
+            except Exception:
+                conn.rollback()
 
-    conn.close()
+            cur.close()
+            conn.close()
+            print("[DB] PostgreSQL initialized successfully")
+            return
+        except Exception as e:
+            print(f"[DB] Waiting for PostgreSQL (attempt {attempt+1}/10): {e}")
+            time.sleep(3)
+    print("[DB] ERROR: Could not connect to PostgreSQL after 10 attempts")
 
 
 init_db()
@@ -183,7 +209,7 @@ def send_registration_emails(reg_data):
 
     body = (
         "Camp Registration Confirmation\n"
-        "========================================\n\n"
+        "==================================\n\n"
         "Registration ID: #" + str(reg_id) + "\n"
         "Family: " + family + "\n"
         "Church: " + church + "\n"
@@ -192,10 +218,10 @@ def send_registration_emails(reg_data):
         "Payment Method: " + payment + "\n\n"
         "Campers:\n" + camper_lines + "\n"
         "Total Amount Due: $" + "{:.2f}".format(total) + "\n\n"
-        "========================================\n"
+        "==================================\n"
         "Thank you for registering! Please arrange\n"
         "your payment of $" + "{:.2f}".format(total) + " via " + payment + ".\n\n"
-        "This is an automated confirmation.\n"
+        "Zelle Emai: "+ ZELLE_EMAIL +" \n Zelle Phone: "+ ZELLE_PHONE +"\nIn HIM \nThis is an automated confirmation.\n"
     )
 
     subject = "Camp Registration #" + str(reg_id) + " - " + family + " Family"
@@ -257,14 +283,21 @@ def calculate_total(campers, accommodation, position):
     """
     Pricing rules:
     - Under 4: Free
-    - Age 4-10: Cabin $95, Hotel $125
-    - Age 11+: Cabin $155, Hotel $205
+    - Age 4-10: Cabin $95, Hotel $125, Day $40
+    - Age 11+: Cabin $155, Hotel $205, Day $50
     - 3rd child (age 4-10) per family is free
-    - Senior Pastor / Asst. Pastor: 50% off ALL campers (including pastor)
+    - Senior Pastor / Asst. Pastor: 50% off ALL campers
     """
     total = 0.0
     child_count = 0
     is_pastor = position in ("senior_pastor", "asst_pastor")
+
+    prices = {
+        "cabin": (95.0, 155.0),
+        "hotel": (125.0, 205.0),
+        "day": (40.0, 50.0),
+    }
+    child_price, adult_price = prices.get(accommodation, (95.0, 155.0))
 
     for i, camper in enumerate(campers):
         age = camper.age if hasattr(camper, "age") else camper.get("age", 0)
@@ -276,11 +309,10 @@ def calculate_total(campers, accommodation, position):
             if child_count == 3:
                 price = 0.0
             else:
-                price = 95.0 if accommodation == "cabin" else 125.0
+                price = child_price
         else:
-            price = 155.0 if accommodation == "cabin" else 205.0
+            price = adult_price
 
-        # Pastor discount: 50% off ALL campers
         if is_pastor and price > 0:
             price = price * 0.5
 
@@ -296,6 +328,13 @@ def calculate_breakdown(campers, accommodation, position):
     is_pastor = position in ("senior_pastor", "asst_pastor")
     total = 0.0
 
+    prices = {
+        "cabin": (95.0, 155.0),
+        "hotel": (125.0, 205.0),
+        "day": (40.0, 50.0),
+    }
+    child_price, adult_price = prices.get(accommodation, (95.0, 155.0))
+
     for i, camper in enumerate(campers):
         age = camper.age if hasattr(camper, "age") else camper.get("age", 0)
         name = camper.full_name if hasattr(camper, "full_name") else camper.get("full_name", "")
@@ -309,7 +348,7 @@ def calculate_breakdown(campers, accommodation, position):
                 price = 0.0
                 category = "Child 4-10 (3rd Child FREE)"
             else:
-                base = 95.0 if accommodation == "cabin" else 125.0
+                base = child_price
                 if is_pastor:
                     price = base * 0.5
                     category = "Child 4-10 (50% Pastor Disc.)"
@@ -317,7 +356,7 @@ def calculate_breakdown(campers, accommodation, position):
                     price = base
                     category = "Child 4-10"
         else:
-            base = 155.0 if accommodation == "cabin" else 205.0
+            base = adult_price
             if is_pastor:
                 price = base * 0.5
                 if i == 0:
@@ -344,12 +383,45 @@ def health_check():
     return {"status": "ok", "timestamp": datetime.utcnow().isoformat()}
 
 
+@app.get("/api/availability")
+def check_availability(conn=Depends(get_db)):
+    """Return current booking counts and limits for each accommodation type."""
+    cur = conn.cursor(cursor_factory=psycopg2.extras.RealDictCursor)
+    cur.execute("SELECT accommodation, COUNT(*) as count FROM registrations GROUP BY accommodation")
+    rows = cur.fetchall()
+    counts = {row["accommodation"]: row["count"] for row in rows}
+
+    return {
+        "hotel": {
+            "booked": counts.get("hotel", 0),
+            "limit": HOTEL_ROOM_LIMIT,
+            "available": HOTEL_ROOM_LIMIT - counts.get("hotel", 0) if HOTEL_ROOM_LIMIT > 0 else -1,
+            "full": HOTEL_ROOM_LIMIT > 0 and counts.get("hotel", 0) >= HOTEL_ROOM_LIMIT,
+        },
+        "cabin": {
+            "booked": counts.get("cabin", 0),
+            "limit": CABIN_LIMIT,
+            "available": CABIN_LIMIT - counts.get("cabin", 0) if CABIN_LIMIT > 0 else -1,
+            "full": CABIN_LIMIT > 0 and counts.get("cabin", 0) >= CABIN_LIMIT,
+        },
+        "day": {
+            "booked": counts.get("day", 0),
+            "limit": DAY_LIMIT,
+            "available": DAY_LIMIT - counts.get("day", 0) if DAY_LIMIT > 0 else -1,
+            "full": DAY_LIMIT > 0 and counts.get("day", 0) >= DAY_LIMIT,
+        },
+    }
+
+
 @app.post("/api/admin/login")
 def admin_login(payload: dict):
     username = payload.get("username", "").strip().lower()
-    if username in ALLOWED_ADMINS:
-        return {"success": True, "username": username}
-    raise HTTPException(status_code=403, detail="Access denied. You are not an authorized admin.")
+    password = payload.get("password", "").strip()
+    if username not in ALLOWED_ADMINS:
+        raise HTTPException(status_code=403, detail="Access denied. You are not an authorized admin.")
+    if password != ADMIN_PASSWORD:
+        raise HTTPException(status_code=403, detail="Invalid password.")
+    return {"success": True, "username": username}
 
 
 @app.get("/api/admin/users")
@@ -359,6 +431,17 @@ def list_admin_users():
 
 @app.post("/api/registrations", status_code=201)
 def create_registration(reg: RegistrationCreate, conn=Depends(get_db)):
+    # Check accommodation availability
+    limits = {"hotel": HOTEL_ROOM_LIMIT, "cabin": CABIN_LIMIT, "day": DAY_LIMIT}
+    limit = limits.get(reg.accommodation, 0)
+    if limit > 0:
+        cur_check = conn.cursor(cursor_factory=psycopg2.extras.RealDictCursor)
+        cur_check.execute("SELECT COUNT(*) as count FROM registrations WHERE accommodation = %s", (reg.accommodation,))
+        current = cur_check.fetchone()["count"]
+        if current >= limit:
+            names = {"hotel": "Hotel Room", "cabin": "Cabin", "day": "Day Attendee"}
+            raise HTTPException(status_code=400, detail=f"{names.get(reg.accommodation, reg.accommodation)} booking is full ({limit} max). Please choose a different option.")
+
     # Validate emails
     email_regex = r'^[a-zA-Z0-9._%+\-]+@[a-zA-Z0-9.\-]+\.[a-zA-Z]{2,}$'
     for c in reg.campers:
@@ -370,9 +453,10 @@ def create_registration(reg: RegistrationCreate, conn=Depends(get_db)):
     if len(phones_in_request) != len(set(phones_in_request)):
         raise HTTPException(status_code=400, detail="Duplicate phone numbers found in this registration")
 
-    existing_rows = conn.execute("SELECT campers FROM registrations").fetchall()
+    existing_rows = conn.cursor(cursor_factory=psycopg2.extras.RealDictCursor)
+    existing_rows.execute("SELECT campers FROM registrations")
     existing_phones = set()
-    for row in existing_rows:
+    for row in existing_rows.fetchall():
         for camper in json.loads(row["campers"]):
             if camper.get("phone"):
                 existing_phones.add(camper["phone"])
@@ -384,16 +468,18 @@ def create_registration(reg: RegistrationCreate, conn=Depends(get_db)):
     total = calculate_total(reg.campers, reg.accommodation, reg.position)
     campers_json = json.dumps([c.dict() for c in reg.campers])
 
-    cursor = conn.execute(
+    cur = conn.cursor(cursor_factory=psycopg2.extras.RealDictCursor)
+    cur.execute(
         """INSERT INTO registrations (family_name, church_name, position, accommodation, payment_method, campers, total_amount, notes)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?)""",
+           VALUES (%s, %s, %s, %s, %s, %s, %s, %s) RETURNING id""",
         (reg.family_name, reg.church_name, reg.position, reg.accommodation, reg.payment_method,
          campers_json, total, reg.notes or "")
     )
+    reg_id = cur.fetchone()["id"]
     conn.commit()
-    reg_id = cursor.lastrowid
 
-    row = conn.execute("SELECT * FROM registrations WHERE id = ?", (reg_id,)).fetchone()
+    cur.execute("SELECT * FROM registrations WHERE id = %s", (reg_id,))
+    row = cur.fetchone()
     result = _row_to_dict(row)
 
     # Send confirmation emails (async in background)
@@ -404,13 +490,17 @@ def create_registration(reg: RegistrationCreate, conn=Depends(get_db)):
 
 @app.get("/api/registrations")
 def list_registrations(conn=Depends(get_db)):
-    rows = conn.execute("SELECT * FROM registrations ORDER BY created_at DESC").fetchall()
+    cur = conn.cursor(cursor_factory=psycopg2.extras.RealDictCursor)
+    cur.execute("SELECT * FROM registrations ORDER BY created_at DESC")
+    rows = cur.fetchall()
     return [_row_to_dict(r) for r in rows]
 
 
 @app.get("/api/registrations/{reg_id}")
 def get_registration(reg_id: int, conn=Depends(get_db)):
-    row = conn.execute("SELECT * FROM registrations WHERE id = ?", (reg_id,)).fetchone()
+    cur = conn.cursor(cursor_factory=psycopg2.extras.RealDictCursor)
+    cur.execute("SELECT * FROM registrations WHERE id = %s", (reg_id,))
+    row = cur.fetchone()
     if not row:
         raise HTTPException(status_code=404, detail="Registration not found")
     return _row_to_dict(row)
@@ -418,7 +508,9 @@ def get_registration(reg_id: int, conn=Depends(get_db)):
 
 @app.put("/api/registrations/{reg_id}")
 def update_registration(reg_id: int, reg: RegistrationUpdate, conn=Depends(get_db)):
-    existing = conn.execute("SELECT * FROM registrations WHERE id = ?", (reg_id,)).fetchone()
+    cur = conn.cursor(cursor_factory=psycopg2.extras.RealDictCursor)
+    cur.execute("SELECT * FROM registrations WHERE id = %s", (reg_id,))
+    existing = cur.fetchone()
     if not existing:
         raise HTTPException(status_code=404, detail="Registration not found")
 
@@ -449,7 +541,8 @@ def update_registration(reg_id: int, reg: RegistrationUpdate, conn=Depends(get_d
         if len(phones_in_request) != len(set(phones_in_request)):
             raise HTTPException(status_code=400, detail="Duplicate phone numbers found in this registration")
 
-        existing_rows = conn.execute("SELECT id, campers FROM registrations WHERE id != ?", (reg_id,)).fetchall()
+        cur.execute("SELECT id, campers FROM registrations WHERE id != %s", (reg_id,))
+        existing_rows = cur.fetchall()
         existing_phones = set()
         for row in existing_rows:
             for camper in json.loads(row["campers"]):
@@ -468,21 +561,24 @@ def update_registration(reg_id: int, reg: RegistrationUpdate, conn=Depends(get_d
 
     if updates:
         updates["updated_at"] = datetime.utcnow().isoformat()
-        set_clause = ", ".join(f"{k} = ?" for k in updates)
+        set_clause = ", ".join(f"{k} = %s" for k in updates)
         values = list(updates.values()) + [reg_id]
-        conn.execute(f"UPDATE registrations SET {set_clause} WHERE id = ?", values)
+        cur.execute(f"UPDATE registrations SET {set_clause} WHERE id = %s", values)
         conn.commit()
 
-    row = conn.execute("SELECT * FROM registrations WHERE id = ?", (reg_id,)).fetchone()
+    cur.execute("SELECT * FROM registrations WHERE id = %s", (reg_id,))
+    row = cur.fetchone()
     return _row_to_dict(row)
 
 
 @app.delete("/api/registrations/{reg_id}")
 def delete_registration(reg_id: int, conn=Depends(get_db)):
-    existing = conn.execute("SELECT * FROM registrations WHERE id = ?", (reg_id,)).fetchone()
+    cur = conn.cursor(cursor_factory=psycopg2.extras.RealDictCursor)
+    cur.execute("SELECT * FROM registrations WHERE id = %s", (reg_id,))
+    existing = cur.fetchone()
     if not existing:
         raise HTTPException(status_code=404, detail="Registration not found")
-    conn.execute("DELETE FROM registrations WHERE id = ?", (reg_id,))
+    cur.execute("DELETE FROM registrations WHERE id = %s", (reg_id,))
     conn.commit()
     return {"message": "Registration deleted", "id": reg_id}
 
@@ -494,26 +590,31 @@ def calculate_price(req: PriceRequest):
 
 @app.patch("/api/registrations/{reg_id}/toggle-paid")
 def toggle_paid(reg_id: int, conn=Depends(get_db)):
-    existing = conn.execute("SELECT * FROM registrations WHERE id = ?", (reg_id,)).fetchone()
+    cur = conn.cursor(cursor_factory=psycopg2.extras.RealDictCursor)
+    cur.execute("SELECT * FROM registrations WHERE id = %s", (reg_id,))
+    existing = cur.fetchone()
     if not existing:
         raise HTTPException(status_code=404, detail="Registration not found")
     new_paid = 0 if existing["paid"] else 1
-    conn.execute("UPDATE registrations SET paid = ?, updated_at = ? WHERE id = ?",
+    cur.execute("UPDATE registrations SET paid = %s, updated_at = %s WHERE id = %s",
                  (new_paid, datetime.utcnow().isoformat(), reg_id))
     conn.commit()
-    row = conn.execute("SELECT * FROM registrations WHERE id = ?", (reg_id,)).fetchone()
+    cur.execute("SELECT * FROM registrations WHERE id = %s", (reg_id,))
+    row = cur.fetchone()
     return _row_to_dict(row)
 
 
 @app.get("/api/export/csv")
 def export_csv(church_name: str = "", conn=Depends(get_db)):
+    cur = conn.cursor(cursor_factory=psycopg2.extras.RealDictCursor)
     if church_name:
-        rows = conn.execute(
-            "SELECT * FROM registrations WHERE church_name = ? ORDER BY created_at DESC",
+        cur.execute(
+            "SELECT * FROM registrations WHERE church_name = %s ORDER BY created_at DESC",
             (church_name,)
-        ).fetchall()
+        )
     else:
-        rows = conn.execute("SELECT * FROM registrations ORDER BY created_at DESC").fetchall()
+        cur.execute("SELECT * FROM registrations ORDER BY created_at DESC")
+    rows = cur.fetchall()
 
     output = io.StringIO()
     writer = csv.writer(output)
@@ -564,6 +665,11 @@ def export_csv(church_name: str = "", conn=Depends(get_db)):
 
 def _row_to_dict(row):
     d = dict(row)
-    d["campers"] = json.loads(d["campers"])
+    d["campers"] = json.loads(d["campers"]) if isinstance(d["campers"], str) else d["campers"]
     d["paid"] = bool(d.get("paid", 0))
+    # Convert datetime objects to ISO strings for JSON
+    if isinstance(d.get("created_at"), datetime):
+        d["created_at"] = d["created_at"].isoformat()
+    if isinstance(d.get("updated_at"), datetime):
+        d["updated_at"] = d["updated_at"].isoformat()
     return d

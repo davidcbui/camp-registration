@@ -1,10 +1,10 @@
 'use client'
 
-import { useState } from 'react'
+import { useState, useEffect } from 'react'
 import Link from 'next/link'
 import CampHeader from '../components/CampHeader'
 
-const API_URL =  process.env.NEXT_PUBLIC_API_URL ||  'http://localhost:8002'
+const API_URL = process.env.NEXT_PUBLIC_API_URL || ''
 
 const STEPS = ['Family Info', 'Campers', 'Options', 'Review']
 
@@ -45,6 +45,22 @@ export default function Home() {
   // Price
   const [priceBreakdown, setPriceBreakdown] = useState(null)
 
+  // Availability
+  const [availability, setAvailability] = useState(null)
+
+  useEffect(() => {
+    fetch(`${API_URL}/api/availability`)
+      .then(res => res.json())
+      .then(data => {
+        setAvailability(data)
+        // Auto-clear if selected accommodation is now full
+        if (accommodation && data[accommodation]?.full) {
+          setAccommodation('')
+        }
+      })
+      .catch(err => console.error('Failed to fetch availability:', err))
+  }, []) // eslint-disable-line react-hooks/exhaustive-deps
+
   const addCamper = () => {
     setCampers([...campers, { full_name: '', age: '', gender: '', phone: '', email: '' }])
   }
@@ -55,9 +71,25 @@ export default function Home() {
     }
   }
 
+  const formatPhone = (value) => {
+    const digits = value.replace(/\D/g, '').slice(0, 10)
+    if (digits.length <= 3) return digits
+    if (digits.length <= 6) return `(${digits.slice(0, 3)}) ${digits.slice(3)}`
+    return `(${digits.slice(0, 3)}) ${digits.slice(3, 6)}-${digits.slice(6)}`
+  }
+
+  const isValidPhone = (phone) => {
+    const digits = phone.replace(/\D/g, '')
+    return digits.length === 10
+  }
+
   const updateCamper = (index, field, value) => {
     const updated = [...campers]
-    updated[index] = { ...updated[index], [field]: value }
+    if (field === 'phone') {
+      updated[index] = { ...updated[index], phone: formatPhone(value) }
+    } else {
+      updated[index] = { ...updated[index], [field]: value }
+    }
     setCampers(updated)
   }
 
@@ -91,12 +123,13 @@ export default function Home() {
       case 1: {
         const emailRegex = /^[a-zA-Z0-9._%+\-]+@[a-zA-Z0-9.\-]+\.[a-zA-Z]{2,}$/
         const phones = campers.map(c => c.phone).filter(Boolean)
-        const uniquePhones = new Set(phones)
+        const uniquePhones = new Set(phones.map(p => p.replace(/\D/g, '')))
         return campers.every(c =>
           c.full_name.trim() &&
           c.age !== '' && parseInt(c.age) >= 0 &&
           c.gender &&
           c.phone.trim() &&
+          isValidPhone(c.phone) &&
           c.email.trim() &&
           emailRegex.test(c.email)
         ) && phones.length === uniquePhones.size
@@ -136,9 +169,24 @@ export default function Home() {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(payload),
       })
+      if (!res.ok) {
+        const err = await res.json()
+        alert(err.detail || 'Registration failed. Please try again.')
+        // Refresh availability in case something filled up
+        fetch(`${API_URL}/api/availability`).then(r => r.json()).then(d => {
+          setAvailability(d)
+          if (d[accommodation]?.full) {
+            setAccommodation('')
+            setStep(2)
+          }
+        })
+        return
+      }
       const data = await res.json()
       setSubmittedData(data)
       setSubmitted(true)
+      // Refresh availability after successful registration
+      fetch(`${API_URL}/api/availability`).then(r => r.json()).then(d => setAvailability(d))
     } catch (err) {
       alert('Registration failed. Please try again.')
       console.error(err)
@@ -176,8 +224,8 @@ export default function Home() {
             </div>
             <div className="summary-row">
               <span className="text-gray-500">Accommodation</span>
-              <span className={`badge ${accommodation === 'cabin' ? 'badge-cabin' : 'badge-hotel'}`}>
-                {accommodation}
+              <span className={`badge ${accommodation === 'cabin' ? 'badge-cabin' : accommodation === 'day' ? 'badge-cabin' : 'badge-hotel'}`}>
+                {accommodation === 'cabin' ? 'Cabin' : accommodation === 'day' ? 'Day Attendee' : 'Hotel Room'}
               </span>
             </div>
           </div>
@@ -271,6 +319,10 @@ export default function Home() {
                     <option value="HT Alief">HT Alief</option>
                     <option value="HT Austin">HT Austin</option>
                     <option value="HT Grand Prairie">HT Grand Prairie</option>
+                      <option value="HT An Dien">HT An Dien</option>
+                         <option value="HT Cuu An">HT Cuu An</option>
+                           <option value="HT Thi Thien">HT Thi Thien</option>
+                             <option value="Other">Other</option>
                   </select>
                 </div>
                 <div>
@@ -301,9 +353,9 @@ export default function Home() {
               <h2 className="font-display text-2xl font-bold text-camp-forest mb-1">Camper Details</h2>
               <p className="text-gray-500 text-sm mb-2">First camper is the primary registrant. Others are dependents.</p>
               <div className="bg-camp-cream/60 rounded-lg p-3 mb-2 text-sm text-camp-bark">
-                <strong>Pricing ({accommodation === 'hotel' ? 'Hotel' : 'Cabin'}):</strong>&nbsp;
-                Age 4-10: ${accommodation === 'hotel' ? '125' : '95'} &nbsp;|&nbsp;
-                Age 11+: ${accommodation === 'hotel' ? '205' : '155'} &nbsp;|&nbsp;
+                <strong>Pricing ({accommodation === 'hotel' ? 'Hotel' : accommodation === 'day' ? 'Day Attendee' : 'Cabin'}):</strong>&nbsp;
+                Age 4-10: ${accommodation === 'hotel' ? '125' : accommodation === 'day' ? '40' : '95'} &nbsp;|&nbsp;
+                Age 11+: ${accommodation === 'hotel' ? '205' : accommodation === 'day' ? '50' : '155'} &nbsp;|&nbsp;
                 Under 4: Free &nbsp;|&nbsp;
                 3rd child (4-10): Free
               </div>
@@ -374,12 +426,18 @@ export default function Home() {
                         <label className="camp-label">Phone Number</label>
                         <input
                           type="tel"
-                          className={`camp-input ${campers.filter((c, i) => i !== idx && c.phone && c.phone === camper.phone).length > 0 ? 'border-red-400 bg-red-50' : ''}`}
+                          className={`camp-input ${
+                            camper.phone && !isValidPhone(camper.phone) ? 'border-red-400 bg-red-50' :
+                            campers.filter((c, i) => i !== idx && c.phone && c.phone.replace(/\D/g, '') === camper.phone.replace(/\D/g, '')).length > 0 ? 'border-red-400 bg-red-50' : ''
+                          }`}
                           placeholder="(123) 456-7890"
                           value={camper.phone}
                           onChange={(e) => updateCamper(idx, 'phone', e.target.value)}
                         />
-                        {campers.filter((c, i) => i !== idx && c.phone && c.phone === camper.phone).length > 0 && (
+                        {camper.phone && !isValidPhone(camper.phone) && (
+                          <p className="text-red-500 text-xs mt-1">Phone must be 10 digits</p>
+                        )}
+                        {camper.phone && isValidPhone(camper.phone) && campers.filter((c, i) => i !== idx && c.phone && c.phone.replace(/\D/g, '') === camper.phone.replace(/\D/g, '')).length > 0 && (
                           <p className="text-red-500 text-xs mt-1">Duplicate phone number</p>
                         )}
                       </div>
@@ -415,28 +473,60 @@ export default function Home() {
 
               <div className="mb-8">
                 <label className="camp-label mb-3">Accommodation</label>
-                <div className="grid grid-cols-2 gap-4">
+                <div className="grid grid-cols-3 gap-4">
                   <div
-                    className={`selection-card ${accommodation === 'cabin' ? 'selected' : ''}`}
-                    onClick={() => setAccommodation('cabin')}
+                    className={`selection-card ${accommodation === 'cabin' ? 'selected' : ''} ${availability?.cabin?.full ? 'opacity-50 cursor-not-allowed' : ''}`}
+                    onClick={() => !availability?.cabin?.full && setAccommodation('cabin')}
                   >
                     <div className="text-3xl mb-2">&#127957;</div>
                     <div className="font-bold text-camp-forest">Cabin</div>
                     <div className="text-xs text-gray-500 mt-1">
                       Age 4-10: $95 | Age 11+: $155
                     </div>
+                    {availability?.cabin?.full && (
+                      <div className="text-xs font-bold text-red-500 mt-2">FULLY BOOKED</div>
+                    )}
+                    {availability?.cabin?.limit > 0 && !availability?.cabin?.full && (
+                      <div className="text-xs text-camp-meadow font-semibold mt-2">{availability.cabin.available} spots left</div>
+                    )}
                   </div>
                   <div
-                    className={`selection-card ${accommodation === 'hotel' ? 'selected' : ''}`}
-                    onClick={() => setAccommodation('hotel')}
+                    className={`selection-card ${accommodation === 'hotel' ? 'selected' : ''} ${availability?.hotel?.full ? 'opacity-50 cursor-not-allowed' : ''}`}
+                    onClick={() => !availability?.hotel?.full && setAccommodation('hotel')}
                   >
                     <div className="text-3xl mb-2">&#127976;</div>
                     <div className="font-bold text-camp-forest">Hotel Room</div>
                     <div className="text-xs text-gray-500 mt-1">
                       Age 4-10: $125 | Age 11+: $205
                     </div>
+                    {availability?.hotel?.full ? (
+                      <div className="text-xs font-bold text-red-500 mt-2">FULLY BOOKED</div>
+                    ) : availability?.hotel?.limit > 0 ? (
+                      <div className="text-xs text-camp-meadow font-semibold mt-2">{availability.hotel.available} rooms left</div>
+                    ) : null}
+                  </div>
+                  <div
+                    className={`selection-card ${accommodation === 'day' ? 'selected' : ''} ${availability?.day?.full ? 'opacity-50 cursor-not-allowed' : ''}`}
+                    onClick={() => !availability?.day?.full && setAccommodation('day')}
+                  >
+                    <div className="text-3xl mb-2">&#9728;&#65039;</div>
+                    <div className="font-bold text-camp-forest">Day Attendee</div>
+                    <div className="text-xs text-gray-500 mt-1">
+                      Age 4-10: $40 | Age 11+: $50
+                    </div>
+                    {availability?.day?.full && (
+                      <div className="text-xs font-bold text-red-500 mt-2">FULLY BOOKED</div>
+                    )}
+                    {availability?.day?.limit > 0 && !availability?.day?.full && (
+                      <div className="text-xs text-camp-meadow font-semibold mt-2">{availability.day.available} spots left</div>
+                    )}
                   </div>
                 </div>
+                {availability && (availability.hotel?.full || availability.cabin?.full || availability.day?.full) && accommodation === '' && (
+                  <div className="mt-3 p-3 rounded-lg bg-amber-50 border border-amber-200 text-amber-700 text-sm">
+                    ⚠️ Some accommodation options are fully booked. Please select an available option.
+                  </div>
+                )}
               </div>
 
               <div className="mb-6">
@@ -501,8 +591,8 @@ export default function Home() {
                   </div>
                   <div className="summary-row">
                     <span className="text-gray-500">Accommodation</span>
-                    <span className={`badge ${accommodation === 'cabin' ? 'badge-cabin' : 'badge-hotel'}`}>
-                      {accommodation === 'cabin' ? 'Cabin' : 'Hotel Room'}
+                    <span className={`badge ${accommodation === 'cabin' ? 'badge-cabin' : accommodation === 'day' ? 'badge-cabin' : 'badge-hotel'}`}>
+                      {accommodation === 'cabin' ? 'Cabin' : accommodation === 'day' ? 'Day Attendee' : 'Hotel Room'}
                     </span>
                   </div>
                   <div className="summary-row">

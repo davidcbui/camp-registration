@@ -1,8 +1,50 @@
 services:
+  db:
+    image: postgres:16-alpine
+    container_name: camp-db
+    environment:
+      - POSTGRES_USER=campuser
+      - POSTGRES_PASSWORD=Tuimora2026@@
+      - POSTGRES_DB=campdb
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    networks:
+      - internal
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U campuser -d campdb"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+  pgadmin:
+    image: dpage/pgadmin4:latest
+    container_name: camp-pgadmin
+    environment:
+      - PGADMIN_DEFAULT_EMAIL=admin@loichua.church
+      - PGADMIN_DEFAULT_PASSWORD=Tuimora2026@@
+    ports:
+      - "5050:80"
+    networks:
+      - internal
+    restart: unless-stopped
+    depends_on:
+      - db
   backend:
     build: ./backend
     container_name: camp-backend
     # ... environment ...
+    environment:
+      # ─── SMTP Email Config ───
+      - SMTP_HOST=smtp.gmail.com
+      - SMTP_PORT=587
+      - SMTP_USER=banghidanhtraihe@gmail.com
+      - SMTP_PASS=fmqtafygoswtheju
+      - SMTP_FROM_NAME=Camp Registration
+      - ADMIN_EMAIL=admin@loichua.church
+      # ─── Admin Login Config ───
+      - ALLOWED_ADMINS=Admin,Pastor,David,Phucphuc
+      - ADMIN_PASSWORD=scamp2026
+      - HOTEL_ROOM_LIMIT=10
     networks:
       - internal
       - easypanel
@@ -15,7 +57,7 @@ services:
       - "traefik.http.routers.camp-be.tls=true"
       - "traefik.http.routers.camp-be.tls.certresolver=letsencrypt"
       - "traefik.http.services.camp-be.loadbalancer.server.port=8002"
-
+     
   frontend:
     build: ./frontend
     container_name: camp-frontend
@@ -39,7 +81,8 @@ services:
       - "traefik.http.routers.camp-redir.entrypoints=http"
       - "traefik.http.routers.camp-redir.middlewares=camp-redirect"
       - "traefik.http.middlewares.camp-redirect.redirectscheme.scheme=https"
-
+volumes:
+  pgdata:
 networks:
   internal:
   easypanel:
